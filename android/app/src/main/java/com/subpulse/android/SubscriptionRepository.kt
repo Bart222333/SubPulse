@@ -1,0 +1,226 @@
+package com.subpulse.android
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+class SubscriptionRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("subpulse_prefs", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _items = MutableStateFlow<List<SubscriptionItem>>(emptyList())
+    val items: StateFlow<List<SubscriptionItem>> = _items.asStateFlow()
+
+    private val _refreshingIds = MutableStateFlow<Set<String>>(emptySet())
+    val refreshingIds: StateFlow<Set<String>> = _refreshingIds.asStateFlow()
+
+    private val _isRefreshingAll = MutableStateFlow(false)
+    val isRefreshingAll: StateFlow<Boolean> = _isRefreshingAll.asStateFlow()
+
+    init {
+        load()
+        if (_items.value.isNotEmpty()) {
+            refreshAll()
+        }
+    }
+
+    fun addItem(name: String, url: String, userAgent: String) {
+        val item = SubscriptionItem(
+            name = name.trim(),
+            url = url.trim(),
+            userAgent = userAgent.trim().ifEmpty { "clash.meta" }
+        )
+        _items.value = _items.value + item
+        save()
+        refreshItem(item.id)
+    }
+
+    fun updateItem(id: String, name: String, url: String, userAgent: String) {
+        _items.value = _items.value.map {
+            if (it.id == id) {
+                it.copy(
+                    name = name.trim(),
+                    url = url.trim(),
+                    userAgent = userAgent.trim().ifEmpty { "clash.meta" }
+                )
+            } else it
+        }
+        save()
+        refreshItem(id)
+    }
+
+    fun deleteItem(id: String) {
+        _items.value = _items.value.filterNot { it.id == id }
+        save()
+    }
+
+    fun refreshItem(id: String) {
+        val target = _items.value.firstOrNull { it.id == id } ?: return
+        scope.launch {
+            _refreshingIds.value = _refreshingIds.value + id
+            val result = SubscriptionFetcher.fetchTraffic(target.url, target.userAgent)
+            val now = System.currentTimeMillis()
+            _items.value = _items.value.map { item ->
+                if (item.id != id) return@map item
+                result.fold(
+                    onSuccess = { info ->
+                        item.copy(
+                            uploadBytes = info.upload,
+                            downloadBytes = info.download,
+                            totalBytes = info.total,
+                            expireTimestamp = info.expire,
+                            lastUpdatedMillis = now,
+                            lastError = null
+                        )
+                    },
+                    onFailure = { err ->
+                        item.copy(
+                            lastUpdatedMillis = now,
+                            lastError = err.message ?: "刷新失败"
+                        )
+                    }
+                )
+            }
+            _refreshingIds.value = _refreshingIds.value - id
+            save()
+        }
+    }
+
+    fun refreshAll() {
+        val currentIds = _items.value.map { it.id }
+        if (currentIds.isEmpty()) return
+        scope.launch {
+            _isRefreshingAll.value = true
+            currentIds.map { id ->
+                async {
+                    val target = _items.value.firstOrNull { it.id == id } ?: return@async
+                    _refreshingIds.value = _refreshingIds.value + id
+                    val result = SubscriptionFetcher.fetchTraffic(target.url, target.userAgent)
+                    val now = System.currentTimeMillis()
+                    _items.value = _items.value.map { item ->
+                        if (item.id != id) return@map item
+                        result.fold(
+                            onSuccess = { info ->
+                                item.copy(
+                                    uploadBytes = info.upload,
+                                    downloadBytes = info.download,
+                                    totalBytes = info.total,
+                                    expireTimestamp = info.expire,
+                                    lastUpdatedMillis = now,
+                                    lastError = null
+                                )
+                            },
+                            onFailure = { err ->
+                                item.copy(
+                                    lastUpdatedMillis = now,
+                                    lastError = err.message ?: "刷新失败"
+                                )
+                            }
+                        )
+                    }
+                    _refreshingIds.value = _refreshingIds.value - id
+                }
+            }.awaitAll()
+            save()
+            _isRefreshingAll.value = false
+        }
+    }
+
+    /** 导出与 macOS 端互通的 JSON */
+    fun exportJson(): String {
+        val arr = JSONArray()
+        _items.value.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("name", item.name)
+                put("url", item.url)
+                put("userAgent", item.userAgent)
+            })
+        }
+        return JSONObject().apply {
+            put("version", 1)
+            put("subscriptions", arr)
+        }.toString(2)
+    }
+
+    /** 导入与 macOS 端互通的 JSON，返回新增条数 */
+    fun importJson(jsonText: String): Result<Int> {
+        return try {
+            val root = JSONObject(jsonText)
+            val arr = root.getJSONArray("subscriptions")
+            val existingUrls = _items.value.map { it.url }.toMutableSet()
+            val toAdd = mutableListOf<SubscriptionItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val url = obj.optString("url", "").trim()
+                if (url.isEmpty() || existingUrls.contains(url)) continue
+                val name = obj.optString("name", "未命名机场").trim().ifEmpty { "未命名机场" }
+                val ua = obj.optString("userAgent", "clash.meta").trim().ifEmpty { "clash.meta" }
+                toAdd.add(SubscriptionItem(name = name, url = url, userAgent = ua))
+                existingUrls.add(url)
+            }
+            if (toAdd.isNotEmpty()) {
+                _items.value = _items.value + toAdd
+                save()
+                refreshAll()
+            }
+            Result.success(toAdd.size)
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("JSON 格式不正确，无法导入"))
+        }
+    }
+
+    private fun save() {
+        val arr = JSONArray()
+        _items.value.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("name", item.name)
+                put("url", item.url)
+                put("userAgent", item.userAgent)
+                item.uploadBytes?.let { put("uploadBytes", it) }
+                item.downloadBytes?.let { put("downloadBytes", it) }
+                item.totalBytes?.let { put("totalBytes", it) }
+                item.expireTimestamp?.let { put("expireTimestamp", it) }
+                item.lastUpdatedMillis?.let { put("lastUpdatedMillis", it) }
+                item.lastError?.let { put("lastError", it) }
+            })
+        }
+        prefs.edit().putString("items_json", arr.toString()).apply()
+    }
+
+    private fun load() {
+        val raw = prefs.getString("items_json", null) ?: return
+        try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<SubscriptionItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    SubscriptionItem(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        url = o.optString("url"),
+                        userAgent = o.optString("userAgent", "clash.meta"),
+                        uploadBytes = if (o.has("uploadBytes")) o.getLong("uploadBytes") else null,
+                        downloadBytes = if (o.has("downloadBytes")) o.getLong("downloadBytes") else null,
+                        totalBytes = if (o.has("totalBytes")) o.getLong("totalBytes") else null,
+                        expireTimestamp = if (o.has("expireTimestamp")) o.getLong("expireTimestamp") else null,
+                        lastUpdatedMillis = if (o.has("lastUpdatedMillis")) o.getLong("lastUpdatedMillis") else null,
+                        lastError = if (o.has("lastError")) o.optString("lastError") else null
+                    )
+                )
+            }
+            _items.value = list
+        } catch (_: Exception) {
+        }
+    }
+}

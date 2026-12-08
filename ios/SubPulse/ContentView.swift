@@ -1,0 +1,347 @@
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var store: SubscriptionStore
+    @State private var showingAddSheet = false
+    @State private var editingItem: SubscriptionItem?
+    @State private var showingSyncSheet = false
+
+    var body: some View {
+        NavigationView {
+            ZStack(alignment: .bottom) {
+                Group {
+                    if store.items.isEmpty {
+                        emptyStateView
+                    } else {
+                        List {
+                            if let totalRem = store.totalRemainingBytes {
+                                Section {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("总剩余流量")
+                                                .font(.caption)
+                                                .foregroundColor(.secondary)
+                                            Text(ByteFormatter.format(totalRem))
+                                                .font(.system(size: 26, weight: .bold, design: .rounded))
+                                                .foregroundColor(AppTheme.forestGreen)
+                                                .monospacedDigit()
+                                        }
+                                        Spacer()
+                                        Text("\(store.items.count) 个订阅")
+                                            .font(.caption)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(AppTheme.forestGreen.opacity(0.12))
+                                            .foregroundColor(AppTheme.forestGreen)
+                                            .clipShape(Capsule())
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+
+                            Section {
+                                ForEach(store.items) { item in
+                                    SubscriptionCardRow(
+                                        item: item,
+                                        isRefreshing: store.refreshingIDs.contains(item.id),
+                                        onRefresh: { Task { await store.refreshItem(id: item.id) } }
+                                    )
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        editingItem = item
+                                    }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) {
+                                            store.deleteItem(id: item.id)
+                                        } label: {
+                                            Label("删除", systemImage: "trash")
+                                        }
+                                        Button {
+                                            editingItem = item
+                                        } label: {
+                                            Label("编辑", systemImage: "pencil")
+                                        }
+                                        .tint(AppTheme.forestGreen)
+                                    }
+                                }
+                            }
+                        }
+                        .listStyle(.insetGrouped)
+                        .refreshable {
+                            await store.refreshAll()
+                        }
+                    }
+                }
+
+                if let toast = store.toastMessage {
+                    Text(toast)
+                        .font(.footnote.weight(.medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(AppTheme.forestGreen.opacity(0.95), in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                        .padding(.bottom, 20)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .navigationTitle("SubPulse")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showingSyncSheet = true
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath.doc.on.clipboard")
+                    }
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    if !store.items.isEmpty {
+                        Button {
+                            Task { await store.refreshAll() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .disabled(store.isRefreshingAll)
+                    }
+                    Button {
+                        showingAddSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingAddSheet) {
+                SubscriptionEditorSheet(title: "添加订阅") { name, url, ua in
+                    store.addItem(name: name, url: url, userAgent: ua)
+                }
+            }
+            .sheet(item: $editingItem) { item in
+                SubscriptionEditorSheet(
+                    title: "编辑订阅",
+                    initialName: item.name,
+                    initialURL: item.url,
+                    initialUA: item.userAgent
+                ) { name, url, ua in
+                    store.updateItem(id: item.id, name: name, url: url, userAgent: ua)
+                }
+            }
+            .sheet(isPresented: $showingSyncSheet) {
+                SyncSheetView(store: store)
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+
+    private var emptyStateView: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "waveform.path.ecg")
+                .font(.system(size: 46))
+                .foregroundColor(AppTheme.forestGreen)
+            Text("还没有添加机场订阅")
+                .font(.headline)
+            Text("支持标准 Clash / Sing-box / V2Ray 订阅链接，也支持直接从 macOS / Android 剪贴板导入。")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+
+            HStack(spacing: 12) {
+                Button {
+                    showingAddSheet = true
+                } label: {
+                    Label("添加订阅", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(AppTheme.forestGreen)
+
+                Button {
+                    store.importFromClipboard()
+                } label: {
+                    Label("剪贴板导入", systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct SubscriptionCardRow: View {
+    let item: SubscriptionItem
+    let isRefreshing: Bool
+    let onRefresh: () -> Void
+
+    private var statusColor: Color {
+        AppTheme.color(for: item.statusLevel)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Circle()
+                    .fill(statusColor)
+                    .frame(width: 8, height: 8)
+                Text(item.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer()
+                if isRefreshing {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                } else {
+                    Button(action: onRefresh) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let error = item.lastError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundColor(AppTheme.criticalRed)
+                    .lineLimit(2)
+            } else if let ratio = item.usageRatio {
+                VStack(alignment: .leading, spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.secondary.opacity(0.18))
+                            Capsule()
+                                .fill(statusColor)
+                                .frame(width: max(4, geo.size.width * ratio))
+                        }
+                    }
+                    .frame(height: 6)
+
+                    HStack {
+                        Text("剩余 \(ByteFormatter.format(item.remainingBytes))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(statusColor)
+                            .monospacedDigit()
+                        Spacer()
+                        Text("\(ByteFormatter.format(item.usedBytes)) / \(ByteFormatter.format(item.totalBytes))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+            } else {
+                Text("正在等待获取流量数据…")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            HStack {
+                Label(item.expireDateText, systemImage: "calendar")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Spacer()
+                if let updated = item.lastUpdated {
+                    Text(updated, style: .time)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+struct SubscriptionEditorSheet: View {
+    let title: String
+    @State private var name: String
+    @State private var url: String
+    @State private var userAgent: String
+    let onSave: (String, String, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    init(
+        title: String,
+        initialName: String = "",
+        initialURL: String = "",
+        initialUA: String = "clash.meta",
+        onSave: @escaping (String, String, String) -> Void
+    ) {
+        self.title = title
+        _name = State(initialValue: initialName)
+        _url = State(initialValue: initialURL)
+        _userAgent = State(initialValue: initialUA)
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("基本信息")) {
+                    TextField("机场名称（如：主机场）", text: $name)
+                    TextField("订阅链接（https://...）", text: $url)
+                        .keyboardType(.URL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+                Section(header: Text("请求头 User-Agent")) {
+                    TextField("clash.meta", text: $userAgent)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        onSave(name, url, userAgent)
+                        dismiss()
+                    }
+                    .disabled(url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+struct SyncSheetView: View {
+    @ObservedObject var store: SubscriptionStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section(
+                    header: Text("跨端同步"),
+                    footer: Text("与 macOS / Android 端 SubPulse 100% 互通，仅同步名称、订阅链接与 User-Agent。")
+                ) {
+                    Button {
+                        store.exportToClipboard()
+                        dismiss()
+                    } label: {
+                        Label("导出订阅到剪贴板", systemImage: "doc.on.doc")
+                    }
+                    .disabled(store.items.isEmpty)
+
+                    Button {
+                        store.importFromClipboard()
+                        dismiss()
+                    } label: {
+                        Label("从剪贴板导入订阅", systemImage: "arrow.down.doc")
+                    }
+                }
+            }
+            .navigationTitle("同步与配置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
