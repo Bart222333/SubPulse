@@ -9,6 +9,11 @@ struct SubPulseApp: App {
         WindowGroup {
             ContentView(store: store)
                 .tint(AppTheme.forestGreen)
+                .onOpenURL { url in
+                    if url.scheme == "subpulse" && url.host == "refresh" {
+                        Task { await store.refreshAll() }
+                    }
+                }
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {

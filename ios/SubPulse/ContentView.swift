@@ -14,14 +14,14 @@ struct ContentView: View {
                         emptyStateView
                     } else {
                         List {
-                            if let totalRem = store.totalRemainingBytes {
+                            if let primary = store.primaryItem {
                                 Section {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Text("总剩余流量")
+                                            Text("主机场 · \(primary.name)")
                                                 .font(.caption)
                                                 .foregroundColor(.secondary)
-                                            Text(ByteFormatter.format(totalRem))
+                                            Text(primary.remainingBytes != nil ? "剩 \(ByteFormatter.format(primary.remainingBytes))" : "等待获取流量")
                                                 .font(.system(size: 26, weight: .bold, design: .rounded))
                                                 .foregroundColor(AppTheme.forestGreen)
                                                 .monospacedDigit()
@@ -43,7 +43,12 @@ struct ContentView: View {
                                 ForEach(store.items) { item in
                                     SubscriptionCardRow(
                                         item: item,
+                                        isPrimary: store.primaryItem?.id == item.id,
                                         isRefreshing: store.refreshingIDs.contains(item.id),
+                                        onSetPrimary: {
+                                            store.setPrimary(id: item.id)
+                                            store.showToast("已将「\(item.name)」设为主机场")
+                                        },
                                         onRefresh: { Task { await store.refreshItem(id: item.id) } }
                                     )
                                     .contentShape(Rectangle())
@@ -169,7 +174,9 @@ struct ContentView: View {
 
 struct SubscriptionCardRow: View {
     let item: SubscriptionItem
+    let isPrimary: Bool
     let isRefreshing: Bool
+    let onSetPrimary: () -> Void
     let onRefresh: () -> Void
 
     private var statusColor: Color {
@@ -179,9 +186,12 @@ struct SubscriptionCardRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
+                Button(action: onSetPrimary) {
+                    Image(systemName: isPrimary ? "star.fill" : "star")
+                        .font(.system(size: 14))
+                        .foregroundColor(isPrimary ? AppTheme.forestGreen : .secondary.opacity(0.5))
+                }
+                .buttonStyle(.plain)
                 Text(item.name)
                     .font(.headline)
                     .lineLimit(1)

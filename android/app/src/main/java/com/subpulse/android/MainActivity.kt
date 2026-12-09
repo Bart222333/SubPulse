@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,12 +33,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,7 +90,8 @@ class MainActivity : ComponentActivity() {
         repository = SubscriptionRepository(applicationContext)
         lastAutoRefreshMillis = System.currentTimeMillis()
         setContent {
-            SubPulseTheme {
+            val themePreset by repository.themePreset.collectAsState()
+            SubPulseTheme(themePreset = themePreset) {
                 SubPulseScreen(repository = repository)
             }
         }
@@ -91,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        repository.reloadFromDisk()
         val now = System.currentTimeMillis()
         // 每次进入或从后台切回前台时自动刷新（10 秒内不重复触发）
         if (now - lastAutoRefreshMillis >= 10_000L) {
@@ -105,158 +114,264 @@ class MainActivity : ComponentActivity() {
 fun SubPulseScreen(repository: SubscriptionRepository) {
     val context = LocalContext.current
     val items by repository.items.collectAsState()
+    val primaryId by repository.primaryId.collectAsState()
+    val themePreset by repository.themePreset.collectAsState()
     val refreshingIds by repository.refreshingIds.collectAsState()
     val isRefreshingAll by repository.isRefreshingAll.collectAsState()
 
     var showFormDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<SubscriptionItem?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
 
-    val totalRemaining = remember(items) {
-        val valid = items.mapNotNull { it.remainingBytes }
-        if (valid.isEmpty()) null else valid.sum()
+    val primaryItem = remember(items, primaryId) {
+        items.firstOrNull { it.id == primaryId } ?: items.firstOrNull()
+    }
+    val subtitleText = remember(primaryItem) {
+        when {
+            primaryItem == null -> "机场订阅流量监控"
+            primaryItem.remainingBytes != null -> "主机场（${primaryItem.name}）剩 ${ByteFormatter.format(primaryItem.remainingBytes)}"
+            else -> "主机场：${primaryItem.name}"
+        }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = {
-                    Column {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    title = {
+                        Column {
+                            Text(
+                                text = "SubPulse",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = subtitleText,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { repository.refreshAll() },
+                            enabled = !isRefreshingAll && items.isNotEmpty()
+                        ) {
+                            if (isRefreshingAll) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = themePreset.color
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新全部")
+                            }
+                        }
+                    }
+                )
+            },
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = {
+                        editingItem = null
+                        showFormDialog = true
+                    },
+                    containerColor = themePreset.color,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "添加订阅")
+                }
+            }
+        ) { innerPadding ->
+            if (items.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "SubPulse",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold
+                            text = "还没有添加机场订阅",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            text = if (totalRemaining != null) "总剩余 ${ByteFormatter.format(totalRemaining)}" else "机场订阅流量监控",
-                            fontSize = 12.sp,
+                            text = "点击右下角 + 添加订阅链接，或点左下角菜单粘贴其他端导出的 JSON 配置。",
+                            fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { repository.refreshAll() },
-                        enabled = !isRefreshingAll && items.isNotEmpty()
-                    ) {
-                        if (isRefreshingAll) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = AppColors.ForestGreen
-                            )
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "刷新全部")
-                        }
-                    }
-
-                    Box {
-                        IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "更多")
-                        }
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("导出配置到剪贴板") },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("SubPulse", repository.exportJson()))
-                                    Toast.makeText(context, "已复制 ${items.size} 条订阅配置", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("从剪贴板导入配置") },
-                                leadingIcon = { Icon(Icons.Rounded.ContentPasteGo, contentDescription = null) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                                    if (text.isNullOrBlank()) {
-                                        Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        repository.importJson(text).fold(
-                                            onSuccess = { count ->
-                                                Toast.makeText(context, "成功导入 $count 条新订阅", Toast.LENGTH_SHORT).show()
-                                            },
-                                            onFailure = { err ->
-                                                Toast.makeText(context, err.message ?: "导入失败", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                    }
-                                }
-                            )
-                        }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        SubscriptionCard(
+                            item = item,
+                            isPrimary = primaryItem?.id == item.id,
+                            primaryColor = themePreset.color,
+                            isRefreshing = refreshingIds.contains(item.id),
+                            onSetPrimary = {
+                                repository.setPrimary(item.id)
+                                Toast.makeText(context, "已将「${item.name}」设为主机场", Toast.LENGTH_SHORT).show()
+                            },
+                            onRefresh = { repository.refreshItem(item.id) },
+                            onEdit = {
+                                editingItem = item
+                                showFormDialog = true
+                            },
+                            onDelete = { repository.deleteItem(item.id) }
+                        )
                     }
                 }
-            )
-        },
-        floatingActionButton = {
+            }
+        }
+
+        // 左下角更多菜单按钮（与右下角 + 对称）
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, bottom = 16.dp)
+        ) {
             FloatingActionButton(
-                onClick = {
-                    editingItem = null
-                    showFormDialog = true
-                },
-                containerColor = AppColors.ForestGreen,
-                contentColor = Color.White,
+                onClick = { showMoreMenu = true },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "添加订阅")
+                Icon(Icons.Rounded.MoreVert, contentDescription = "更多选项")
+            }
+
+            DropdownMenu(
+                expanded = showMoreMenu,
+                onDismissRequest = { showMoreMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("主题颜色（${themePreset.label}）") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = themePreset.color
+                        )
+                    },
+                    onClick = {
+                        showMoreMenu = false
+                        showThemeDialog = true
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("导出配置到剪贴板") },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                    onClick = {
+                        showMoreMenu = false
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("SubPulse", repository.exportJson()))
+                        Toast.makeText(context, "已复制 ${items.size} 条订阅配置", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("从剪贴板导入配置") },
+                    leadingIcon = { Icon(Icons.Rounded.ContentPasteGo, contentDescription = null) },
+                    onClick = {
+                        showMoreMenu = false
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        if (text.isNullOrBlank()) {
+                            Toast.makeText(context, "剪贴板为空", Toast.LENGTH_SHORT).show()
+                        } else {
+                            repository.importJson(text).fold(
+                                onSuccess = { count ->
+                                    Toast.makeText(context, "成功导入 $count 条新订阅", Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(context, err.message ?: "导入失败", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                )
             }
         }
-    ) { innerPadding ->
-        if (items.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "还没有添加机场订阅",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "点击右下角 + 添加订阅链接，或从右上角菜单粘贴 macOS 端导出的 JSON 配置。",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    }
+
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("选择主题颜色") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemePreset.entries.forEach { preset ->
+                        val selected = preset == themePreset
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) preset.color.copy(alpha = 0.12f)
+                                    else Color.Transparent
+                                )
+                                .clickable {
+                                    repository.setThemePreset(preset)
+                                    showThemeDialog = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.color)
+                                    .border(
+                                        width = if (selected) 2.dp else 0.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = preset.label,
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = preset.color,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
+                    Text("关闭")
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(items, key = { it.id }) { item ->
-                    SubscriptionCard(
-                        item = item,
-                        isRefreshing = refreshingIds.contains(item.id),
-                        onRefresh = { repository.refreshItem(item.id) },
-                        onEdit = {
-                            editingItem = item
-                            showFormDialog = true
-                        },
-                        onDelete = { repository.deleteItem(item.id) }
-                    )
-                }
-            }
-        }
+        )
     }
 
     if (showFormDialog) {
@@ -279,12 +394,15 @@ fun SubPulseScreen(repository: SubscriptionRepository) {
 @Composable
 private fun SubscriptionCard(
     item: SubscriptionItem,
+    isPrimary: Boolean,
+    primaryColor: Color,
     isRefreshing: Boolean,
+    onSetPrimary: () -> Unit,
     onRefresh: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val statusColor = AppColors.statusColor(item.statusLevel)
+    val statusColor = AppColors.statusColor(item.statusLevel, primaryColor)
     val animatedProgress by animateFloatAsState(
         targetValue = item.usageRatio ?: 0f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 350f),
@@ -302,11 +420,13 @@ private fun SubscriptionCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                Icon(
+                    imageVector = if (isPrimary) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = if (isPrimary) "主机场" else "设为主机场",
+                    tint = if (isPrimary) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(statusColor)
+                        .size(20.dp)
+                        .clickable { onSetPrimary() }
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -321,7 +441,7 @@ private fun SubscriptionCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = AppColors.ForestGreen
+                        color = primaryColor
                     )
                 } else if (item.usageRatio != null) {
                     Text(

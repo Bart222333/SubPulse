@@ -1,17 +1,20 @@
 import Foundation
 import SwiftUI
 import UIKit
+import WidgetKit
 
 @MainActor
 final class SubscriptionStore: ObservableObject {
     static let shared = SubscriptionStore()
 
     @Published var items: [SubscriptionItem] = []
+    @Published var primaryID: UUID?
     @Published var refreshingIDs: Set<UUID> = []
     @Published var isRefreshingAll: Bool = false
     @Published var toastMessage: String?
 
     private let storageURL: URL
+    private let sharedSuiteName = "group.com.subpulse.shared"
     private var lastAutoRefreshDate: Date?
 
     init() {
@@ -19,14 +22,24 @@ final class SubscriptionStore: ObservableObject {
         let dir = appSupport.appendingPathComponent("SubPulse", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.storageURL = dir.appendingPathComponent("subscriptions.json")
+        if let savedPrimary = UserDefaults.standard.string(forKey: "primarySubscriptionID") {
+            self.primaryID = UUID(uuidString: savedPrimary)
+        }
         load()
+        if primaryID == nil || !items.contains(where: { $0.id == primaryID }) {
+            primaryID = items.first?.id
+        }
+        syncToWidget()
     }
 
-    /// 所有有效订阅的总剩余流量
-    var totalRemainingBytes: Int64? {
-        let valid = items.compactMap { $0.remainingBytes }
-        guard !valid.isEmpty else { return nil }
-        return valid.reduce(0, +)
+    var primaryItem: SubscriptionItem? {
+        items.first(where: { $0.id == primaryID }) ?? items.first
+    }
+
+    func setPrimary(id: UUID) {
+        primaryID = id
+        UserDefaults.standard.set(id.uuidString, forKey: "primarySubscriptionID")
+        syncToWidget()
     }
 
     func addItem(name: String, url: String, userAgent: String) {
@@ -174,6 +187,25 @@ final class SubscriptionStore: ObservableObject {
         if let data = try? encoder.encode(items) {
             try? data.write(to: storageURL, options: .atomic)
         }
+        if primaryID == nil || !items.contains(where: { $0.id == primaryID }) {
+            primaryID = items.first?.id
+            if let pid = primaryID {
+                UserDefaults.standard.set(pid.uuidString, forKey: "primarySubscriptionID")
+            }
+        }
+        syncToWidget()
+    }
+
+    private func syncToWidget() {
+        if let defaults = UserDefaults(suiteName: sharedSuiteName) {
+            if let data = try? JSONEncoder().encode(items) {
+                defaults.set(data, forKey: "shared_subscriptions_json")
+            }
+            if let pid = primaryID ?? items.first?.id {
+                defaults.set(pid.uuidString, forKey: "shared_primary_id")
+            }
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     private func load() {

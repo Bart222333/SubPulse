@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,11 +15,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class SubscriptionRepository(context: Context) {
-    private val prefs = context.getSharedPreferences("subpulse_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("subpulse_prefs", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _items = MutableStateFlow<List<SubscriptionItem>>(emptyList())
     val items: StateFlow<List<SubscriptionItem>> = _items.asStateFlow()
+
+    private val _primaryId = MutableStateFlow<String?>(null)
+    val primaryId: StateFlow<String?> = _primaryId.asStateFlow()
+
+    private val _themePreset = MutableStateFlow(ThemePreset.FOREST_GREEN)
+    val themePreset: StateFlow<ThemePreset> = _themePreset.asStateFlow()
 
     private val _refreshingIds = MutableStateFlow<Set<String>>(emptySet())
     val refreshingIds: StateFlow<Set<String>> = _refreshingIds.asStateFlow()
@@ -28,9 +36,29 @@ class SubscriptionRepository(context: Context) {
 
     init {
         load()
-        if (_items.value.isNotEmpty()) {
-            refreshAll()
-        }
+    }
+
+    fun reloadFromDisk() {
+        load()
+    }
+
+    fun getPrimaryItem(): SubscriptionItem? {
+        val list = _items.value
+        if (list.isEmpty()) return null
+        val pid = _primaryId.value
+        return list.firstOrNull { it.id == pid } ?: list.first()
+    }
+
+    fun setPrimary(id: String) {
+        _primaryId.value = id
+        prefs.edit().putString(KEY_PRIMARY_ID, id).apply()
+        SubPulseWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun setThemePreset(preset: ThemePreset) {
+        _themePreset.value = preset
+        prefs.edit().putString(KEY_THEME_PRESET, preset.key).apply()
+        SubPulseWidgetProvider.requestUpdate(appContext)
     }
 
     fun addItem(name: String, url: String, userAgent: String) {
@@ -40,6 +68,10 @@ class SubscriptionRepository(context: Context) {
             userAgent = userAgent.trim().ifEmpty { "clash.meta" }
         )
         _items.value = _items.value + item
+        if (_primaryId.value == null) {
+            _primaryId.value = item.id
+            prefs.edit().putString(KEY_PRIMARY_ID, item.id).apply()
+        }
         save()
         refreshItem(item.id)
     }
@@ -60,6 +92,11 @@ class SubscriptionRepository(context: Context) {
 
     fun deleteItem(id: String) {
         _items.value = _items.value.filterNot { it.id == id }
+        if (_primaryId.value == id) {
+            val nextId = _items.value.firstOrNull()?.id
+            _primaryId.value = nextId
+            prefs.edit().putString(KEY_PRIMARY_ID, nextId).apply()
+        }
         save()
     }
 
@@ -100,42 +137,48 @@ class SubscriptionRepository(context: Context) {
         if (currentIds.isEmpty()) return
         scope.launch {
             _isRefreshingAll.value = true
-            currentIds.map { id ->
-                async {
-                    val target = _items.value.firstOrNull { it.id == id } ?: return@async
-                    _refreshingIds.value = _refreshingIds.value + id
-                    val result = SubscriptionFetcher.fetchTraffic(target.url, target.userAgent)
-                    val now = System.currentTimeMillis()
-                    _items.value = _items.value.map { item ->
-                        if (item.id != id) return@map item
-                        result.fold(
-                            onSuccess = { info ->
-                                item.copy(
-                                    uploadBytes = info.upload,
-                                    downloadBytes = info.download,
-                                    totalBytes = info.total,
-                                    expireTimestamp = info.expire,
-                                    lastUpdatedMillis = now,
-                                    lastError = null
-                                )
-                            },
-                            onFailure = { err ->
-                                item.copy(
-                                    lastUpdatedMillis = now,
-                                    lastError = err.message ?: "刷新失败"
-                                )
-                            }
-                        )
-                    }
-                    _refreshingIds.value = _refreshingIds.value - id
-                }
-            }.awaitAll()
-            save()
+            refreshAllSuspend()
             _isRefreshingAll.value = false
         }
     }
 
-    /** 导出与 macOS 端互通的 JSON */
+    suspend fun refreshAllSuspend() = coroutineScope {
+        val currentIds = _items.value.map { it.id }
+        if (currentIds.isEmpty()) return@coroutineScope
+        currentIds.map { id ->
+            async(Dispatchers.IO) {
+                val target = _items.value.firstOrNull { it.id == id } ?: return@async
+                _refreshingIds.value = _refreshingIds.value + id
+                val result = SubscriptionFetcher.fetchTraffic(target.url, target.userAgent)
+                val now = System.currentTimeMillis()
+                _items.value = _items.value.map { item ->
+                    if (item.id != id) return@map item
+                    result.fold(
+                        onSuccess = { info ->
+                            item.copy(
+                                uploadBytes = info.upload,
+                                downloadBytes = info.download,
+                                totalBytes = info.total,
+                                expireTimestamp = info.expire,
+                                lastUpdatedMillis = now,
+                                lastError = null
+                            )
+                        },
+                        onFailure = { err ->
+                            item.copy(
+                                lastUpdatedMillis = now,
+                                lastError = err.message ?: "刷新失败"
+                            )
+                        }
+                    )
+                }
+                _refreshingIds.value = _refreshingIds.value - id
+            }
+        }.awaitAll()
+        save()
+    }
+
+    /** 导出与 macOS / iOS 端互通的 JSON */
     fun exportJson(): String {
         val arr = JSONArray()
         _items.value.forEach { item ->
@@ -151,7 +194,7 @@ class SubscriptionRepository(context: Context) {
         }.toString(2)
     }
 
-    /** 导入与 macOS 端互通的 JSON，返回新增条数 */
+    /** 导入与 macOS / iOS 端互通的 JSON，返回新增条数 */
     fun importJson(jsonText: String): Result<Int> {
         return try {
             val root = JSONObject(jsonText)
@@ -169,6 +212,10 @@ class SubscriptionRepository(context: Context) {
             }
             if (toAdd.isNotEmpty()) {
                 _items.value = _items.value + toAdd
+                if (_primaryId.value == null) {
+                    _primaryId.value = _items.value.firstOrNull()?.id
+                    prefs.edit().putString(KEY_PRIMARY_ID, _primaryId.value).apply()
+                }
                 save()
                 refreshAll()
             }
@@ -194,11 +241,18 @@ class SubscriptionRepository(context: Context) {
                 item.lastError?.let { put("lastError", it) }
             })
         }
-        prefs.edit().putString("items_json", arr.toString()).apply()
+        prefs.edit().putString(KEY_SUBSCRIPTIONS, arr.toString()).apply()
+        SubPulseWidgetProvider.requestUpdate(appContext)
     }
 
     private fun load() {
-        val raw = prefs.getString("items_json", null) ?: return
+        _themePreset.value = ThemePreset.fromKey(prefs.getString(KEY_THEME_PRESET, null))
+        val raw = prefs.getString(KEY_SUBSCRIPTIONS, null)
+        if (raw.isNullOrBlank()) {
+            _items.value = emptyList()
+            _primaryId.value = null
+            return
+        }
         try {
             val arr = JSONArray(raw)
             val list = mutableListOf<SubscriptionItem>()
@@ -220,7 +274,20 @@ class SubscriptionRepository(context: Context) {
                 )
             }
             _items.value = list
+            val savedPrimary = prefs.getString(KEY_PRIMARY_ID, null)
+            _primaryId.value = if (savedPrimary != null && list.any { it.id == savedPrimary }) {
+                savedPrimary
+            } else {
+                list.firstOrNull()?.id
+            }
         } catch (_: Exception) {
+            _items.value = emptyList()
         }
+    }
+
+    companion object {
+        const val KEY_SUBSCRIPTIONS = "subscriptions_json"
+        const val KEY_PRIMARY_ID = "primary_subscription_id"
+        const val KEY_THEME_PRESET = "theme_preset"
     }
 }
