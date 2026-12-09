@@ -88,6 +88,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release-assets/* \
+            --repo "${{ github.repository }}" \
             --title "SubPulse $TAG" \
             --notes "SubPulse $TAG 自动构建发布（包含 Android APK、iOS IPA、macOS App）。" \
             --latest
