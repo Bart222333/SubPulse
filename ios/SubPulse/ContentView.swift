@@ -321,6 +321,10 @@ struct SubscriptionEditorSheet: View {
 struct SyncSheetView: View {
     @ObservedObject var store: SubscriptionStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var checkingUpdate = false
+    @State private var updateMessage: String?
+    @State private var foundRelease: ReleaseInfo?
 
     var body: some View {
         NavigationView {
@@ -342,6 +346,57 @@ struct SyncSheetView: View {
                         dismiss()
                     } label: {
                         Label("从剪贴板导入订阅", systemImage: "arrow.down.doc")
+                    }
+                }
+
+                Section(
+                    header: Text("应用更新"),
+                    footer: updateMessage.map { Text($0) }
+                ) {
+                    Button {
+                        checkingUpdate = true
+                        updateMessage = nil
+                        Task {
+                            do {
+                                let rel = try await UpdateChecker.fetchLatestRelease()
+                                if UpdateChecker.isNewer(remote: rel.version, local: UpdateChecker.currentVersion) {
+                                    foundRelease = rel
+                                    updateMessage = "发现新版本 v\(rel.version)：\(rel.notes)"
+                                } else {
+                                    updateMessage = "当前已是最新版本（v\(UpdateChecker.currentVersion)）"
+                                }
+                            } catch {
+                                updateMessage = error.localizedDescription
+                            }
+                            checkingUpdate = false
+                        }
+                    } label: {
+                        HStack {
+                            Label(checkingUpdate ? "正在检查更新…" : "检查更新", systemImage: "arrow.down.circle")
+                            Spacer()
+                            Text("v\(UpdateChecker.currentVersion)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .disabled(checkingUpdate)
+
+                    if let rel = foundRelease {
+                        if let ipaURL = rel.ipaDownloadURL, let tsURL = UpdateChecker.trollStoreInstallURL(for: ipaURL) {
+                            Button {
+                                openURL(tsURL)
+                            } label: {
+                                Label("用 TrollStore 一键安装 v\(rel.version)", systemImage: "sparkles")
+                                    .foregroundColor(AppTheme.forestGreen)
+                            }
+                        }
+                        if let dl = URL(string: rel.ipaDownloadURL ?? rel.htmlURL) {
+                            Button {
+                                openURL(dl)
+                            } label: {
+                                Label("在浏览器下载 IPA", systemImage: "safari")
+                            }
+                        }
                     }
                 }
             }

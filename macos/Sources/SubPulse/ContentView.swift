@@ -440,6 +440,9 @@ struct SubscriptionFormView: View {
 struct SettingsView: View {
     @ObservedObject var store: SubscriptionStore
     let onDone: () -> Void
+    @State private var checkingUpdate = false
+    @State private var updateStatus: String?
+    @State private var foundRelease: MacReleaseInfo?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -516,6 +519,50 @@ struct SettingsView: View {
                             .font(.system(size: 11.5))
                     }
                     .buttonStyle(.bordered)
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Button {
+                        checkingUpdate = true
+                        updateStatus = nil
+                        Task {
+                            do {
+                                let rel = try await MacUpdateChecker.fetchLatestRelease()
+                                if MacUpdateChecker.isNewer(remote: rel.version, local: MacUpdateChecker.currentVersion) {
+                                    foundRelease = rel
+                                    updateStatus = "发现新版本 v\(rel.version)"
+                                } else {
+                                    updateStatus = "已是最新版本（v\(MacUpdateChecker.currentVersion)）"
+                                }
+                            } catch {
+                                updateStatus = "检查更新失败"
+                            }
+                            checkingUpdate = false
+                        }
+                    } label: {
+                        Label(checkingUpdate ? "正在检查…" : "检查更新（v\(MacUpdateChecker.currentVersion)）", systemImage: "arrow.down.circle")
+                            .font(.system(size: 11.5))
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(checkingUpdate)
+
+                    if let rel = foundRelease, let url = URL(string: rel.downloadURL) {
+                        Button("下载 v\(rel.version)") {
+                            NSWorkspace.shared.open(url)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.forestGreen)
+                        .controlSize(.small)
+                    }
+                }
+                if let status = updateStatus {
+                    Text(status)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
             }
 

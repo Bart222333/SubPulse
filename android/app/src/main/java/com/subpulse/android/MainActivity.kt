@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,6 +60,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -68,7 +71,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +121,8 @@ fun SubPulseScreen(repository: SubscriptionRepository) {
     val items by repository.items.collectAsState()
     val primaryId by repository.primaryId.collectAsState()
     val themePreset by repository.themePreset.collectAsState()
+    val widgetOpacity by repository.widgetOpacity.collectAsState()
+    val widgetDarkStyle by repository.widgetDarkStyle.collectAsState()
     val refreshingIds by repository.refreshingIds.collectAsState()
     val isRefreshingAll by repository.isRefreshingAll.collectAsState()
 
@@ -123,6 +130,11 @@ fun SubPulseScreen(repository: SubscriptionRepository) {
     var editingItem by remember { mutableStateOf<SubscriptionItem?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var downloadProgress by remember { mutableStateOf<Int?>(null) }
+    val uiScope = rememberCoroutineScope()
+    val currentVersion = remember { UpdateChecker.currentVersionName(context) }
 
     val primaryItem = remember(items, primaryId) {
         items.firstOrNull { it.id == primaryId } ?: items.firstOrNull()
@@ -309,14 +321,98 @@ fun SubPulseScreen(repository: SubscriptionRepository) {
                         }
                     }
                 )
+                DropdownMenuItem(
+                    text = { Text(if (checkingUpdate) "正在检查更新…" else "检查更新（v$currentVersion）") },
+                    leadingIcon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                    enabled = !checkingUpdate,
+                    onClick = {
+                        showMoreMenu = false
+                        checkingUpdate = true
+                        uiScope.launch {
+                            val result = UpdateChecker.fetchLatestRelease()
+                            checkingUpdate = false
+                            result.fold(
+                                onSuccess = { rel ->
+                                    if (UpdateChecker.isNewerVersion(rel.version, currentVersion)) {
+                                        availableRelease = rel
+                                    } else {
+                                        Toast.makeText(context, "当前已是最新版本（v$currentVersion）", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(context, err.message ?: "检查更新失败", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                )
             }
         }
+    }
+
+    availableRelease?.let { rel ->
+        AlertDialog(
+            onDismissRequest = { if (downloadProgress == null) availableRelease = null },
+            title = { Text("发现新版本 v${rel.version}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = rel.notes,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    downloadProgress?.let { pct ->
+                        Text(
+                            text = "正在下载安装包… $pct%",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = themePreset.color
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = downloadProgress == null && !rel.apkDownloadUrl.isNullOrBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = themePreset.color),
+                    onClick = {
+                        val url = rel.apkDownloadUrl ?: return@Button
+                        downloadProgress = 0
+                        uiScope.launch {
+                            val res = UpdateChecker.downloadApk(context, url) { pct ->
+                                downloadProgress = pct
+                            }
+                            downloadProgress = null
+                            res.fold(
+                                onSuccess = { file ->
+                                    availableRelease = null
+                                    UpdateChecker.installApk(context, file)
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(context, err.message ?: "下载失败", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                    }
+                ) {
+                    Text(if (downloadProgress != null) "下载中…" else "立即下载更新")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = downloadProgress == null,
+                    onClick = { availableRelease = null }
+                ) {
+                    Text("稍后再说")
+                }
+            }
+        )
     }
 
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
-            title = { Text("选择主题颜色") },
+            title = { Text("主题与小组件外观") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ThemePreset.entries.forEach { preset ->
@@ -331,7 +427,6 @@ fun SubPulseScreen(repository: SubscriptionRepository) {
                                 )
                                 .clickable {
                                     repository.setThemePreset(preset)
-                                    showThemeDialog = false
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -364,11 +459,86 @@ fun SubPulseScreen(repository: SubscriptionRepository) {
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val darkSelected = widgetDarkStyle
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (darkSelected) themePreset.color.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .clickable { repository.setWidgetDarkStyle(true) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "暗透白字",
+                                fontSize = 13.sp,
+                                fontWeight = if (darkSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (darkSelected) themePreset.color else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (!darkSelected) themePreset.color.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .clickable { repository.setWidgetDarkStyle(false) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "浅色黑字",
+                                fontSize = 13.sp,
+                                fontWeight = if (!darkSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (!darkSelected) themePreset.color else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "小组件背景不透明度",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${widgetOpacity}%",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = themePreset.color
+                        )
+                    }
+
+                    Slider(
+                        value = widgetOpacity.toFloat(),
+                        onValueChange = { repository.setWidgetOpacity(it.roundToInt()) },
+                        valueRange = 0f..100f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = themePreset.color,
+                            activeTrackColor = themePreset.color
+                        )
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showThemeDialog = false }) {
-                    Text("关闭")
+                    Text("完成")
                 }
             }
         )

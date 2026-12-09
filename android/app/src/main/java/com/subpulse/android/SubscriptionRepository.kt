@@ -28,6 +28,12 @@ class SubscriptionRepository(context: Context) {
     private val _themePreset = MutableStateFlow(ThemePreset.FOREST_GREEN)
     val themePreset: StateFlow<ThemePreset> = _themePreset.asStateFlow()
 
+    private val _widgetOpacity = MutableStateFlow(22)
+    val widgetOpacity: StateFlow<Int> = _widgetOpacity.asStateFlow()
+
+    private val _widgetDarkStyle = MutableStateFlow(true)
+    val widgetDarkStyle: StateFlow<Boolean> = _widgetDarkStyle.asStateFlow()
+
     private val _refreshingIds = MutableStateFlow<Set<String>>(emptySet())
     val refreshingIds: StateFlow<Set<String>> = _refreshingIds.asStateFlow()
 
@@ -58,6 +64,19 @@ class SubscriptionRepository(context: Context) {
     fun setThemePreset(preset: ThemePreset) {
         _themePreset.value = preset
         prefs.edit().putString(KEY_THEME_PRESET, preset.key).apply()
+        SubPulseWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun setWidgetOpacity(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        _widgetOpacity.value = clamped
+        prefs.edit().putInt(KEY_WIDGET_OPACITY, clamped).apply()
+        SubPulseWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun setWidgetDarkStyle(isDark: Boolean) {
+        _widgetDarkStyle.value = isDark
+        prefs.edit().putBoolean(KEY_WIDGET_DARK_STYLE, isDark).apply()
         SubPulseWidgetProvider.requestUpdate(appContext)
     }
 
@@ -247,6 +266,8 @@ class SubscriptionRepository(context: Context) {
 
     private fun load() {
         _themePreset.value = ThemePreset.fromKey(prefs.getString(KEY_THEME_PRESET, null))
+        _widgetOpacity.value = prefs.getInt(KEY_WIDGET_OPACITY, 22).coerceIn(0, 100)
+        _widgetDarkStyle.value = prefs.getBoolean(KEY_WIDGET_DARK_STYLE, true)
         val raw = prefs.getString(KEY_SUBSCRIPTIONS, null)
         if (raw.isNullOrBlank()) {
             _items.value = emptyList()
@@ -289,5 +310,7 @@ class SubscriptionRepository(context: Context) {
         const val KEY_SUBSCRIPTIONS = "subscriptions_json"
         const val KEY_PRIMARY_ID = "primary_subscription_id"
         const val KEY_THEME_PRESET = "theme_preset"
+        const val KEY_WIDGET_OPACITY = "widget_opacity"
+        const val KEY_WIDGET_DARK_STYLE = "widget_dark_style"
     }
 }

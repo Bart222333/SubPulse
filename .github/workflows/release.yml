@@ -1,0 +1,93 @@
+name: Release SubPulse (Android + iOS + macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk SubPulse.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubPulse-Android
+          path: android/SubPulse.apk
+
+  build-ios:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate and build iOS IPA
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild \
+            -project SubPulse.xcodeproj \
+            -scheme SubPulse \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/SubPulse.app Payload/
+          zip -qry SubPulse.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubPulse-iOS
+          path: ios/SubPulse.ipa
+
+  build-macos:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS app
+        run: |
+          chmod +x macos/build_app.sh
+          ./macos/build_app.sh
+          cd dist
+          zip -qry SubPulse-macOS.zip SubPulse.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubPulse-macOS
+          path: dist/SubPulse-macOS.zip
+
+  publish-release:
+    needs: [build-android, build-ios, build-macos]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" release-assets/* \
+            --title "SubPulse $TAG" \
+            --notes "SubPulse $TAG 自动构建发布（包含 Android APK、iOS IPA、macOS App）。" \
+            --latest

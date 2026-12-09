@@ -82,6 +82,27 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_subpulse)
             val primary = repo.getPrimaryItem()
             val themeColor = repo.themePreset.value.colorInt
+            val isDarkStyle = repo.widgetDarkStyle.value
+            val bgAlpha = (repo.widgetOpacity.value.coerceIn(0, 100) * 255) / 100
+
+            views.setImageViewResource(
+                R.id.widget_bg_view,
+                if (isDarkStyle) R.drawable.widget_bg_dark else R.drawable.widget_bg
+            )
+            views.setInt(R.id.widget_bg_view, "setImageAlpha", bgAlpha)
+
+            views.setImageViewResource(
+                R.id.widget_refresh_btn,
+                if (isDarkStyle) R.drawable.ic_widget_refresh_light else R.drawable.ic_widget_refresh
+            )
+            views.setTextColor(R.id.widget_title, if (isDarkStyle) 0xFFFFFFFF.toInt() else 0xFF1C1C1E.toInt())
+            views.setTextColor(R.id.widget_detail, if (isDarkStyle) 0xF2FFFFFF.toInt() else 0xFF636366.toInt())
+            views.setTextColor(R.id.widget_status, if (isDarkStyle) 0xD9FFFFFF.toInt() else 0xFF8E8E93.toInt())
+            views.setColorStateList(
+                R.id.widget_progress,
+                "setProgressBackgroundTintList",
+                ColorStateList.valueOf(if (isDarkStyle) 0x4DFFFFFF else 0xFFE5E5EA.toInt())
+            )
 
             // 点击卡片主体打开 App
             val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -117,9 +138,14 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
             } else {
                 val statusColor = when (primary.statusLevel) {
                     TrafficStatusLevel.NORMAL -> themeColor
-                    TrafficStatusLevel.WARNING -> 0xFFD9932A.toInt()
-                    TrafficStatusLevel.CRITICAL -> 0xFFD64F4F.toInt()
-                    TrafficStatusLevel.UNKNOWN -> 0xFF8E8E93.toInt()
+                    TrafficStatusLevel.WARNING -> 0xFFF2B64E.toInt()
+                    TrafficStatusLevel.CRITICAL -> 0xFFFF6B6B.toInt()
+                    TrafficStatusLevel.UNKNOWN -> 0xFFB0B0B5.toInt()
+                }
+                val remainingColor = if (isDarkStyle && primary.statusLevel == TrafficStatusLevel.NORMAL) {
+                    0xFFFFFFFF.toInt()
+                } else {
+                    statusColor
                 }
                 views.setTextViewText(R.id.widget_title, primary.name)
                 val remText = if (primary.remainingBytes != null) {
@@ -128,7 +154,7 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                     "等待获取流量"
                 }
                 views.setTextViewText(R.id.widget_remaining, remText)
-                views.setTextColor(R.id.widget_remaining, statusColor)
+                views.setTextColor(R.id.widget_remaining, remainingColor)
 
                 val detailText = if (primary.lastError != null) {
                     primary.lastError
@@ -148,7 +174,7 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                 }
                 views.setTextViewText(R.id.widget_status, timeStr)
 
-                val pct = ((primary.usageRatio ?: 0.0) * 100.0).roundToInt().coerceIn(0, 100)
+                val pct = ((primary.usageRatio ?: 0f) * 100f).roundToInt().coerceIn(0, 100)
                 views.setProgressBar(R.id.widget_progress, 100, pct, false)
                 views.setColorStateList(R.id.widget_progress, "setProgressTintList", ColorStateList.valueOf(statusColor))
             }
