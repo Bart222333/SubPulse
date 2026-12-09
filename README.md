@@ -1,5 +1,7 @@
 # SubPulse
 
+**简体中文** | [English](README_EN.md)
+
 轻量、原生、多端互通的机场订阅流量监控工具，支持 **macOS**、**Android** 与 **iOS** 三端。
 
 通过解析标准订阅链接返回的 `Subscription-Userinfo` 响应头，实时展示剩余流量、已用比例与到期时间；数据仅存储在本地设备，不经过任何第三方服务器。
