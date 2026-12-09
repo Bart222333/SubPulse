@@ -28,43 +28,28 @@ enum UpdateChecker {
     }
 
     static func fetchLatestRelease() async throws -> ReleaseInfo {
-        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
+        guard let url = URL(string: "https://github.com/\(repo)/releases/latest") else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("SubPulse-iOS", forHTTPHeaderField: "User-Agent")
+        request.httpMethod = "HEAD"
+        request.setValue("Mozilla/5.0 SubPulse-iOS", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        if http.statusCode == 404 {
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let finalURL = response.url?.absoluteString,
+              let range = finalURL.range(of: "/releases/tag/") else {
             throw NSError(domain: "UpdateChecker", code: 404, userInfo: [NSLocalizedDescriptionKey: "暂无已发布的版本"])
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw NSError(domain: "UpdateChecker", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "检查更新失败（HTTP \(http.statusCode)）"])
-        }
 
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        let tag = (json["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-        let body = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let htmlURL = json["html_url"] as? String ?? "https://github.com/\(repo)/releases"
+        let rawTag = String(finalURL[range.upperBound...]).components(separatedBy: "?").first ?? ""
+        let version = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let ipaURL = "https://github.com/\(repo)/releases/download/\(rawTag)/SubPulse.ipa"
+        let htmlURL = "https://github.com/\(repo)/releases/tag/\(rawTag)"
 
-        var ipaURL: String?
-        if let assets = json["assets"] as? [[String: Any]] {
-            for asset in assets {
-                let name = asset["name"] as? String ?? ""
-                if name.lowercased().hasSuffix(".ipa") {
-                    ipaURL = asset["browser_download_url"] as? String
-                    break
-                }
-            }
-        }
         return ReleaseInfo(
-            version: tag,
-            notes: body.isEmpty ? "常规优化与修复" : body,
+            version: version,
+            notes: "发现新版本 \(rawTag)，可通过 TrollStore 一键安装或浏览器下载。",
             ipaDownloadURL: ipaURL,
             htmlURL: htmlURL
         )

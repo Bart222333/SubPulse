@@ -27,34 +27,22 @@ enum MacUpdateChecker {
     }
 
     static func fetchLatestRelease() async throws -> MacReleaseInfo {
-        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
+        guard let url = URL(string: "https://github.com/\(repo)/releases/latest") else {
             throw URLError(.badURL)
         }
         var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("SubPulse-macOS", forHTTPHeaderField: "User-Agent")
+        request.httpMethod = "HEAD"
+        request.setValue("Mozilla/5.0 SubPulse-macOS", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw NSError(domain: "MacUpdateChecker", code: 0, userInfo: [NSLocalizedDescriptionKey: "检查更新失败"])
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let finalURL = response.url?.absoluteString,
+              let range = finalURL.range(of: "/releases/tag/") else {
+            throw NSError(domain: "MacUpdateChecker", code: 404, userInfo: [NSLocalizedDescriptionKey: "暂无已发布的版本"])
         }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        let tag = (json["tag_name"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-        let body = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        var dlURL = json["html_url"] as? String ?? "https://github.com/\(repo)/releases"
-
-        if let assets = json["assets"] as? [[String: Any]] {
-            for asset in assets {
-                let name = (asset["name"] as? String ?? "").lowercased()
-                if name.contains("macos") && name.hasSuffix(".zip") {
-                    if let urlStr = asset["browser_download_url"] as? String {
-                        dlURL = urlStr
-                        break
-                    }
-                }
-            }
-        }
-        return MacReleaseInfo(version: tag, notes: body, downloadURL: dlURL)
+        let rawTag = String(finalURL[range.upperBound...]).components(separatedBy: "?").first ?? ""
+        let version = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        let dlURL = "https://github.com/\(repo)/releases/download/\(rawTag)/SubPulse-macOS.zip"
+        return MacReleaseInfo(version: version, notes: "", downloadURL: dlURL)
     }
 }

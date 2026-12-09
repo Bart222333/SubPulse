@@ -44,40 +44,36 @@ object UpdateChecker {
 
     suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
         try {
-            val url = URL("https://api.github.com/repos/$REPO/releases/latest")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
+            // 直接请求 releases/latest 的 302 重定向，绕过 api.github.com 的 60次/小时 共享 IP 限流（403）
+            val latestUrl = URL("https://github.com/$REPO/releases/latest")
+            val conn = (latestUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 15_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "SubPulse-Android")
+                setRequestProperty("User-Agent", "Mozilla/5.0 SubPulse-Android")
             }
             val code = conn.responseCode
-            if (code == 404) {
-                return@withContext Result.failure(IllegalStateException("暂无已发布的版本"))
-            }
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("检查更新失败（HTTP $code）"))
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val tag = json.optString("tag_name", "").removePrefix("v").removePrefix("V")
-            val notes = json.optString("body", "").ifBlank { "常规优化与修复" }
-            val htmlUrl = json.optString("html_url", "https://github.com/$REPO/releases")
+            val location = conn.getHeaderField("Location") ?: ""
+            conn.disconnect()
 
-            var apkUrl: String? = null
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        break
-                    }
-                }
+            if (code !in 300..399 || !location.contains("/releases/tag/")) {
+                return@withContext Result.failure(IllegalStateException("暂无已发布的版本（HTTP $code）"))
             }
-            Result.success(ReleaseInfo(tag, notes, apkUrl, htmlUrl))
+
+            val rawTag = location.substringAfter("/releases/tag/").substringBefore("?").trim()
+            val version = rawTag.removePrefix("v").removePrefix("V")
+            val apkUrl = "https://github.com/$REPO/releases/download/$rawTag/SubPulse.apk"
+            val htmlUrl = "https://github.com/$REPO/releases/tag/$rawTag"
+
+            Result.success(
+                ReleaseInfo(
+                    version = version,
+                    notes = "发现新版本 $rawTag，点击下方按钮即可应用内下载并覆盖安装。",
+                    apkDownloadUrl = apkUrl,
+                    htmlUrl = htmlUrl
+                )
+            )
         } catch (e: Exception) {
             Result.failure(IllegalStateException("网络异常：${e.message ?: "无法连接 GitHub"}"))
         }
