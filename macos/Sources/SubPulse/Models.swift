@@ -24,10 +24,56 @@ struct SubscriptionItem: Identifiable, Codable, Equatable {
     var lastUpdated: Date?
     var lastError: String?
 
+    // 每日用量统计字段
+    var usageDateKey: String?
+    var todayStartUsedBytes: Int64?
+    var yesterdayUsedBytes: Int64?
+    var lastKnownUsedBytes: Int64?
+
     /// 已用流量（上传 + 下载）
     var usedBytes: Int64? {
         guard let up = uploadBytes, let down = downloadBytes else { return nil }
         return max(0, up + down)
+    }
+
+    /// 今日用量
+    var todayUsedBytes: Int64? {
+        guard let used = usedBytes,
+              let start = todayStartUsedBytes,
+              usageDateKey == DailyUsageHelper.todayKey() else { return nil }
+        return max(0, used - start)
+    }
+
+    mutating func applyRefreshedTraffic(_ info: ParsedTrafficInfo, now: Date = Date()) {
+        let newUsed = max(0, info.upload + info.download)
+        let todayKey = DailyUsageHelper.todayKey(now)
+        let yesterdayKey = DailyUsageHelper.yesterdayKey(now)
+
+        if usageDateKey == nil {
+            usageDateKey = todayKey
+            todayStartUsedBytes = newUsed
+        } else if usageDateKey == todayKey {
+            let start = todayStartUsedBytes ?? newUsed
+            todayStartUsedBytes = newUsed < start ? newUsed : start
+        } else if usageDateKey == yesterdayKey {
+            let prevStart = todayStartUsedBytes ?? newUsed
+            let prevEnd = lastKnownUsedBytes ?? newUsed
+            yesterdayUsedBytes = max(0, prevEnd - prevStart)
+            usageDateKey = todayKey
+            todayStartUsedBytes = newUsed < prevEnd ? newUsed : prevEnd
+        } else {
+            yesterdayUsedBytes = nil
+            usageDateKey = todayKey
+            todayStartUsedBytes = newUsed
+        }
+
+        uploadBytes = info.upload
+        downloadBytes = info.download
+        totalBytes = info.total
+        expireTimestamp = info.expire
+        lastUpdated = now
+        lastError = nil
+        lastKnownUsedBytes = newUsed
     }
 
     /// 剩余流量
@@ -92,6 +138,24 @@ struct SyncSubscriptionEntry: Codable {
     var name: String
     var url: String
     var userAgent: String?
+}
+
+enum DailyUsageHelper {
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    static func todayKey(_ date: Date = Date()) -> String {
+        formatter.string(from: date)
+    }
+
+    static func yesterdayKey(_ date: Date = Date()) -> String {
+        let prev = Calendar.current.date(byAdding: .day, value: -1, to: date) ?? date
+        return formatter.string(from: prev)
+    }
 }
 
 /// 字节数格式化工具

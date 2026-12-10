@@ -238,6 +238,11 @@ struct SubscriptionCardRow: View {
                             .foregroundColor(.secondary)
                             .monospacedDigit()
                     }
+
+                    Text("今日 \(ByteFormatter.format(item.todayUsedBytes))  ·  昨日 \(ByteFormatter.format(item.yesterdayUsedBytes))")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
                 }
             } else {
                 Text("正在等待获取流量数据…")

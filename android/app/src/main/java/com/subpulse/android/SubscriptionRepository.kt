@@ -128,16 +128,7 @@ class SubscriptionRepository(context: Context) {
             _items.value = _items.value.map { item ->
                 if (item.id != id) return@map item
                 result.fold(
-                    onSuccess = { info ->
-                        item.copy(
-                            uploadBytes = info.upload,
-                            downloadBytes = info.download,
-                            totalBytes = info.total,
-                            expireTimestamp = info.expire,
-                            lastUpdatedMillis = now,
-                            lastError = null
-                        )
-                    },
+                    onSuccess = { info -> item.withRefreshedTraffic(info, now) },
                     onFailure = { err ->
                         item.copy(
                             lastUpdatedMillis = now,
@@ -173,16 +164,7 @@ class SubscriptionRepository(context: Context) {
                 _items.value = _items.value.map { item ->
                     if (item.id != id) return@map item
                     result.fold(
-                        onSuccess = { info ->
-                            item.copy(
-                                uploadBytes = info.upload,
-                                downloadBytes = info.download,
-                                totalBytes = info.total,
-                                expireTimestamp = info.expire,
-                                lastUpdatedMillis = now,
-                                lastError = null
-                            )
-                        },
+                        onSuccess = { info -> item.withRefreshedTraffic(info, now) },
                         onFailure = { err ->
                             item.copy(
                                 lastUpdatedMillis = now,
@@ -258,6 +240,10 @@ class SubscriptionRepository(context: Context) {
                 item.expireTimestamp?.let { put("expireTimestamp", it) }
                 item.lastUpdatedMillis?.let { put("lastUpdatedMillis", it) }
                 item.lastError?.let { put("lastError", it) }
+                item.usageDateKey?.let { put("usageDateKey", it) }
+                item.todayStartUsedBytes?.let { put("todayStartUsedBytes", it) }
+                item.yesterdayUsedBytes?.let { put("yesterdayUsedBytes", it) }
+                item.lastKnownUsedBytes?.let { put("lastKnownUsedBytes", it) }
             })
         }
         prefs.edit().putString(KEY_SUBSCRIPTIONS, arr.toString()).apply()
@@ -290,7 +276,11 @@ class SubscriptionRepository(context: Context) {
                         totalBytes = if (o.has("totalBytes")) o.getLong("totalBytes") else null,
                         expireTimestamp = if (o.has("expireTimestamp")) o.getLong("expireTimestamp") else null,
                         lastUpdatedMillis = if (o.has("lastUpdatedMillis")) o.getLong("lastUpdatedMillis") else null,
-                        lastError = if (o.has("lastError")) o.optString("lastError") else null
+                        lastError = if (o.has("lastError")) o.optString("lastError") else null,
+                        usageDateKey = if (o.has("usageDateKey")) o.optString("usageDateKey") else null,
+                        todayStartUsedBytes = if (o.has("todayStartUsedBytes")) o.getLong("todayStartUsedBytes") else null,
+                        yesterdayUsedBytes = if (o.has("yesterdayUsedBytes")) o.getLong("yesterdayUsedBytes") else null,
+                        lastKnownUsedBytes = if (o.has("lastKnownUsedBytes")) o.getLong("lastKnownUsedBytes") else null
                     )
                 )
             }

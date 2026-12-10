@@ -1,6 +1,7 @@
 package com.subpulse.android
 
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -25,7 +26,12 @@ data class SubscriptionItem(
     val totalBytes: Long? = null,
     val expireTimestamp: Long? = null, // Unix 秒级时间戳
     val lastUpdatedMillis: Long? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    // 每日用量统计字段
+    val usageDateKey: String? = null,
+    val todayStartUsedBytes: Long? = null,
+    val yesterdayUsedBytes: Long? = null,
+    val lastKnownUsedBytes: Long? = null
 ) {
     val usedBytes: Long?
         get() {
@@ -33,6 +39,61 @@ data class SubscriptionItem(
             val down = downloadBytes ?: return null
             return max(0L, up + down)
         }
+
+    val todayUsedBytes: Long?
+        get() {
+            val used = usedBytes ?: return null
+            val start = todayStartUsedBytes ?: return null
+            val todayKey = DailyUsageHelper.todayKey()
+            if (usageDateKey != todayKey) return null
+            return max(0L, used - start)
+        }
+
+    fun withRefreshedTraffic(info: ParsedTrafficInfo, nowMillis: Long): SubscriptionItem {
+        val newUsed = max(0L, info.upload + info.download)
+        val todayKey = DailyUsageHelper.todayKey(nowMillis)
+        val yesterdayKey = DailyUsageHelper.yesterdayKey(nowMillis)
+
+        var nextDateKey = usageDateKey
+        var nextTodayStart = todayStartUsedBytes
+        var nextYesterday = yesterdayUsedBytes
+
+        when {
+            usageDateKey == null -> {
+                nextDateKey = todayKey
+                nextTodayStart = newUsed
+            }
+            usageDateKey == todayKey -> {
+                val start = todayStartUsedBytes ?: newUsed
+                nextTodayStart = if (newUsed < start) newUsed else start
+            }
+            usageDateKey == yesterdayKey -> {
+                val prevStart = todayStartUsedBytes ?: newUsed
+                val prevEnd = lastKnownUsedBytes ?: newUsed
+                nextYesterday = max(0L, prevEnd - prevStart)
+                nextDateKey = todayKey
+                nextTodayStart = if (newUsed < prevEnd) newUsed else prevEnd
+            }
+            else -> {
+                nextYesterday = null
+                nextDateKey = todayKey
+                nextTodayStart = newUsed
+            }
+        }
+
+        return copy(
+            uploadBytes = info.upload,
+            downloadBytes = info.download,
+            totalBytes = info.total,
+            expireTimestamp = info.expire,
+            lastUpdatedMillis = nowMillis,
+            lastError = null,
+            usageDateKey = nextDateKey,
+            todayStartUsedBytes = nextTodayStart,
+            yesterdayUsedBytes = nextYesterday,
+            lastKnownUsedBytes = newUsed
+        )
+    }
 
     val remainingBytes: Long?
         get() {
@@ -80,6 +141,20 @@ data class SubscriptionItem(
             if (days != null && days <= 7) return TrafficStatusLevel.WARNING
             return TrafficStatusLevel.NORMAL
         }
+}
+
+object DailyUsageHelper {
+    fun todayKey(nowMillis: Long = System.currentTimeMillis()): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+    }
+
+    fun yesterdayKey(nowMillis: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
+            add(Calendar.DAY_OF_YEAR, -1)
+        }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
 }
 
 object ByteFormatter {

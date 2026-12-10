@@ -172,12 +172,7 @@ final class SubscriptionStore: ObservableObject {
         do {
             let info = try await SubscriptionFetcher.shared.fetchTraffic(urlString: target.url, userAgent: target.userAgent)
             if let currentIdx = items.firstIndex(where: { $0.id == id }) {
-                items[currentIdx].uploadBytes = info.upload
-                items[currentIdx].downloadBytes = info.download
-                items[currentIdx].totalBytes = info.total
-                items[currentIdx].expireTimestamp = info.expire
-                items[currentIdx].lastUpdated = Date()
-                items[currentIdx].lastError = nil
+                items[currentIdx].applyRefreshedTraffic(info)
                 save()
             }
         } catch {

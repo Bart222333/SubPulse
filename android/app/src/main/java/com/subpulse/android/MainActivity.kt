@@ -678,6 +678,14 @@ private fun SubscriptionCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = "今日 ${ByteFormatter.format(item.todayUsedBytes)}  ·  昨日 ${ByteFormatter.format(item.yesterdayUsedBytes)}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(Modifier.height(8.dp))

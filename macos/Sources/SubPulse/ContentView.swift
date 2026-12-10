@@ -352,6 +352,11 @@ struct SubscriptionCardView: View {
                         .foregroundStyle(.primary)
                         .monospacedDigit()
                 }
+
+                Text("今日 \(ByteFormatter.format(item.todayUsedBytes))  ·  昨日 \(ByteFormatter.format(item.yesterdayUsedBytes))")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
 
             HStack {
