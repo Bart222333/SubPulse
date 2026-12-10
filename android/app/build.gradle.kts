@@ -16,10 +16,32 @@ android {
         versionName = "1.3.0"
     }
 
+    signingConfigs {
+        create("fixed") {
+            val keystoreFile = rootProject.file("subpulse-release.jks")
+            if (keystoreFile.exists()) {
+                storeFile = keystoreFile
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "SubPulse2026ReleaseKey!"
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "subpulse"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "SubPulse2026ReleaseKey!"
+            }
+        }
+    }
+
     buildTypes {
+        val hasFixedKeystore = rootProject.file("subpulse-release.jks").exists()
+        getByName("debug") {
+            if (hasFixedKeystore) {
+                signingConfig = signingConfigs.getByName("fixed")
+            }
+        }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasFixedKeystore) {
+                signingConfigs.getByName("fixed")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

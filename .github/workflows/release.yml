@@ -20,10 +20,18 @@ jobs:
           java-version: "17"
       - name: Build Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > subpulse-release.jks
+          fi
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk SubPulse.apk
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk SubPulse.apk
       - uses: actions/upload-artifact@v4
         with:
           name: SubPulse-Android
