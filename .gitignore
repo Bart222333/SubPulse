@@ -1,7 +1,10 @@
 .DS_Store
 dist/
 *.jks
+android/local.properties
+android/signing.properties
 macos/.build/
+shared/SubPulseCore/.build/
 android/.gradle/
 android/build/
 android/app/build/

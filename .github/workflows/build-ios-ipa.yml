@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - "ios/**"
+      - "shared/SubPulseCore/**"
+      - "VERSION"
       - ".github/workflows/build-ios-ipa.yml"
   workflow_dispatch:
 
@@ -13,6 +15,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify VERSION matches ios/project.yml
+        run: |
+          source VERSION
+          grep -q "MARKETING_VERSION: \"${VERSION_NAME}\"" ios/project.yml
+          grep -q "CURRENT_PROJECT_VERSION: \"${VERSION_CODE}\"" ios/project.yml
 
       - name: Install XcodeGen
         run: brew install xcodegen

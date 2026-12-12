@@ -8,10 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.widget.RemoteViews
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -24,51 +20,35 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val repo = SubscriptionRepository(context)
+        val repo = SubscriptionRepository.getInstance(context)
+        repo.reloadFromDisk()
         for (widgetId in appWidgetIds) {
             updateWidget(context, appWidgetManager, widgetId, repo, isRefreshing = false)
         }
+        // 注册并保持后台 30 分钟定期拉网同步
+        RefreshWorker.enqueuePeriodic(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
-            val pendingResult = goAsync()
-            val appContext = context.applicationContext
-            val manager = AppWidgetManager.getInstance(appContext)
-            val ids = manager.getAppWidgetIds(ComponentName(appContext, SubPulseWidgetProvider::class.java))
-            val repo = SubscriptionRepository(appContext)
-
-            // 先显示刷新中状态
-            for (id in ids) {
-                updateWidget(appContext, manager, id, repo, isRefreshing = true)
-            }
-
-            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                try {
-                    repo.refreshAllSuspend()
-                } finally {
-                    val refreshedRepo = SubscriptionRepository(appContext)
-                    for (id in ids) {
-                        updateWidget(appContext, manager, id, refreshedRepo, isRefreshing = false)
-                    }
-                    pendingResult.finish()
-                }
-            }
+            requestUpdate(context, isRefreshing = true)
+            // 使用 WorkManager 执行拉网刷新，避免 BroadcastReceiver goAsync() 10s 超时 ANR
+            RefreshWorker.enqueueImmediate(context)
         }
     }
 
     companion object {
         const val ACTION_REFRESH = "com.subpulse.android.ACTION_WIDGET_REFRESH"
 
-        fun requestUpdate(context: Context) {
+        fun requestUpdate(context: Context, isRefreshing: Boolean = false) {
             val appContext = context.applicationContext
             val manager = AppWidgetManager.getInstance(appContext)
             val ids = manager.getAppWidgetIds(ComponentName(appContext, SubPulseWidgetProvider::class.java))
             if (ids.isEmpty()) return
-            val repo = SubscriptionRepository(appContext)
+            val repo = SubscriptionRepository.getInstance(appContext)
             for (id in ids) {
-                updateWidget(appContext, manager, id, repo, isRefreshing = false)
+                updateWidget(appContext, manager, id, repo, isRefreshing = isRefreshing)
             }
         }
 
@@ -116,7 +96,7 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, openPending)
 
-            // 点击刷新按钮直接后台刷新
+            // 点击刷新按钮触发 WorkManager 原地刷新
             val refreshIntent = Intent(context, SubPulseWidgetProvider::class.java).apply {
                 action = ACTION_REFRESH
             }
@@ -148,20 +128,19 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                     statusColor
                 }
                 views.setTextViewText(R.id.widget_title, primary.name)
-                val remText = if (primary.remainingBytes != null) {
-                    "剩 ${ByteFormatter.format(primary.remainingBytes)}"
-                } else {
-                    "等待获取流量"
+                val remText = when {
+                    primary.isUnlimitedTraffic -> "不限流量"
+                    primary.remainingBytes != null -> "剩 ${ByteFormatter.format(primary.remainingBytes)}"
+                    else -> "等待获取流量"
                 }
                 views.setTextViewText(R.id.widget_remaining, remText)
                 views.setTextColor(R.id.widget_remaining, remainingColor)
 
-                val detailText = if (primary.lastError != null) {
-                    primary.lastError
-                } else if (primary.totalBytes != null) {
-                    "已用 ${ByteFormatter.format(primary.usedBytes)} / ${ByteFormatter.format(primary.totalBytes)}"
-                } else {
-                    primary.expireDateText
+                val detailText = when {
+                    primary.lastError != null -> primary.lastError
+                    primary.isUnlimitedTraffic -> "已用 ${ByteFormatter.format(primary.usedBytes)}"
+                    primary.totalBytes != null -> "已用 ${ByteFormatter.format(primary.usedBytes)} / ${ByteFormatter.format(primary.totalBytes)}"
+                    else -> primary.expireDateText
                 }
                 views.setTextViewText(R.id.widget_detail, detailText)
 
@@ -174,7 +153,7 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                 }
                 views.setTextViewText(R.id.widget_status, timeStr)
 
-                val pct = ((primary.usageRatio ?: 0f) * 100f).roundToInt().coerceIn(0, 100)
+                val pct = if (primary.isUnlimitedTraffic) 0 else ((primary.usageRatio ?: 0f) * 100f).roundToInt().coerceIn(0, 100)
                 views.setProgressBar(R.id.widget_progress, 100, pct, false)
                 views.setColorStateList(R.id.widget_progress, "setProgressTintList", ColorStateList.valueOf(statusColor))
             }

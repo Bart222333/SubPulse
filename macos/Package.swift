@@ -9,9 +9,15 @@ let package = Package(
     products: [
         .executable(name: "SubPulse", targets: ["SubPulse"])
     ],
+    dependencies: [
+        .package(path: "../shared/SubPulseCore")
+    ],
     targets: [
         .executableTarget(
             name: "SubPulse",
+            dependencies: [
+                .product(name: "SubPulseCore", package: "SubPulseCore")
+            ],
             path: "Sources/SubPulse"
         )
     ]

@@ -1,5 +1,6 @@
 import WidgetKit
 import SwiftUI
+import SubPulseCore
 #if canImport(AppIntents)
 import AppIntents
 #endif
@@ -8,6 +9,12 @@ enum SharedWidgetStore {
     static let suiteName = "group.com.subpulse.shared"
     static let itemsKey = "shared_subscriptions_json"
     static let primaryIDKey = "shared_primary_id"
+    static let themePresetKey = "shared_theme_preset"
+
+    static func loadThemePreset() -> ThemePreset {
+        let key = UserDefaults(suiteName: suiteName)?.string(forKey: themePresetKey)
+        return ThemePreset.fromKey(key)
+    }
 
     static func loadPrimary() -> SubscriptionItem? {
         guard let defaults = UserDefaults(suiteName: suiteName),
@@ -31,6 +38,8 @@ enum SharedWidgetStore {
         }
         if let pid = primaryID {
             defaults.set(pid.uuidString, forKey: primaryIDKey)
+        } else {
+            defaults.removeObject(forKey: primaryIDKey)
         }
     }
 
@@ -46,12 +55,7 @@ enum SharedWidgetStore {
         let target = items[targetIdx]
         do {
             let info = try await SubscriptionFetcher.shared.fetchTraffic(urlString: target.url, userAgent: target.userAgent)
-            items[targetIdx].uploadBytes = info.upload
-            items[targetIdx].downloadBytes = info.download
-            items[targetIdx].totalBytes = info.total
-            items[targetIdx].expireTimestamp = info.expire
-            items[targetIdx].lastUpdated = Date()
-            items[targetIdx].lastError = nil
+            items[targetIdx].applyRefreshedTraffic(info)
             saveItems(items, primaryID: items[targetIdx].id)
         } catch {
             items[targetIdx].lastError = error.localizedDescription
@@ -78,6 +82,7 @@ struct RefreshSubPulseIntent: AppIntent {
 struct SubPulseEntry: TimelineEntry {
     let date: Date
     let primary: SubscriptionItem?
+    let themePreset: ThemePreset
 }
 
 struct SubPulseTimelineProvider: TimelineProvider {
@@ -90,18 +95,31 @@ struct SubPulseTimelineProvider: TimelineProvider {
                 uploadBytes: 10 * 1024 * 1024 * 1024,
                 downloadBytes: 30 * 1024 * 1024 * 1024,
                 totalBytes: 200 * 1024 * 1024 * 1024
-            )
+            ),
+            themePreset: .forestGreen
         )
     }
 
     func getSnapshot(in context: Context, completion: @escaping (SubPulseEntry) -> Void) {
-        completion(SubPulseEntry(date: Date(), primary: SharedWidgetStore.loadPrimary()))
+        completion(SubPulseEntry(
+            date: Date(),
+            primary: SharedWidgetStore.loadPrimary(),
+            themePreset: SharedWidgetStore.loadThemePreset()
+        ))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SubPulseEntry>) -> Void) {
-        let entry = SubPulseEntry(date: Date(), primary: SharedWidgetStore.loadPrimary())
-        let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
-        completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        Task {
+            // 定时刷新时真正发起网络拉取，并回写 App Group 供主 App 同步
+            await SharedWidgetStore.refreshPrimaryInBackground()
+            let entry = SubPulseEntry(
+                date: Date(),
+                primary: SharedWidgetStore.loadPrimary(),
+                themePreset: SharedWidgetStore.loadThemePreset()
+            )
+            let nextUpdate = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
+            completion(Timeline(entries: [entry], policy: .after(nextUpdate)))
+        }
     }
 }
 
@@ -112,12 +130,14 @@ struct SubPulseWidgetView: View {
     var body: some View {
         content
             .modifier(WidgetContainerBackgroundModifier())
+            .modifier(LegacySmallWidgetURLModifier(family: family))
     }
 
     @ViewBuilder
     private var content: some View {
+        let accent = entry.themePreset.color
         if let item = entry.primary {
-            let statusColor = AppTheme.color(for: item.statusLevel)
+            let statusColor = AppTheme.color(for: item.statusLevel, primary: accent)
             VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 8) {
                 HStack(alignment: .center, spacing: 6) {
                     Circle()
@@ -132,14 +152,14 @@ struct SubPulseWidgetView: View {
 
                 Spacer(minLength: 0)
 
-                Text(item.remainingBytes != nil ? ByteFormatter.format(item.remainingBytes) : "--")
+                Text(item.isUnlimitedTraffic ? "不限流量" : (item.remainingBytes != nil ? ByteFormatter.format(item.remainingBytes) : "--"))
                     .font(.system(size: family == .systemSmall ? 22 : 26, weight: .bold, design: .rounded))
                     .foregroundColor(statusColor)
                     .minimumScaleFactor(0.7)
                     .lineLimit(1)
                     .monospacedDigit()
 
-                if let ratio = item.usageRatio {
+                if !item.isUnlimitedTraffic, let ratio = item.usageRatio {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.secondary.opacity(0.2))
@@ -153,10 +173,17 @@ struct SubPulseWidgetView: View {
 
                 HStack {
                     if family == .systemMedium {
-                        Text("已用 \(ByteFormatter.format(item.usedBytes)) / \(ByteFormatter.format(item.totalBytes))")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
+                        if item.isUnlimitedTraffic {
+                            Text("已用 \(ByteFormatter.format(item.usedBytes))")
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        } else {
+                            Text("已用 \(ByteFormatter.format(item.usedBytes)) / \(ByteFormatter.format(item.totalBytes))")
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
                         Spacer()
                     }
                     Text(item.expireDateText)
@@ -170,7 +197,7 @@ struct SubPulseWidgetView: View {
             VStack(spacing: 8) {
                 Image(systemName: "waveform.path.ecg")
                     .font(.title2)
-                    .foregroundColor(AppTheme.forestGreen)
+                    .foregroundColor(accent)
                 Text("打开 SubPulse 添加订阅")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -185,31 +212,46 @@ struct SubPulseWidgetView: View {
         #if canImport(AppIntents)
         if #available(iOS 17.0, *) {
             Button(intent: RefreshSubPulseIntent()) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .padding(5)
-                    .background(Color.secondary.opacity(0.14), in: Circle())
+                refreshIcon
             }
             .buttonStyle(.plain)
-        } else {
+        } else if family != .systemSmall {
             Link(destination: URL(string: "subpulse://refresh")!) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .padding(5)
-                    .background(Color.secondary.opacity(0.14), in: Circle())
+                refreshIcon
             }
+        } else {
+            refreshIcon
         }
         #else
-        Link(destination: URL(string: "subpulse://refresh")!) {
-            Image(systemName: "arrow.clockwise")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.secondary)
-                .padding(5)
-                .background(Color.secondary.opacity(0.14), in: Circle())
+        if family != .systemSmall {
+            Link(destination: URL(string: "subpulse://refresh")!) {
+                refreshIcon
+            }
+        } else {
+            refreshIcon
         }
         #endif
+    }
+
+    private var refreshIcon: some View {
+        Image(systemName: "arrow.clockwise")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(.secondary)
+            .padding(5)
+            .background(Color.secondary.opacity(0.14), in: Circle())
+    }
+}
+
+struct LegacySmallWidgetURLModifier: ViewModifier {
+    let family: WidgetFamily
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content
+        } else if family == .systemSmall {
+            content.widgetURL(URL(string: "subpulse://refresh")!)
+        } else {
+            content
+        }
     }
 }
 

@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -24,9 +23,9 @@ object UpdateChecker {
     fun currentVersionName(context: Context): String {
         return try {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName ?: "1.0.0"
+            info.versionName ?: "1.4.0"
         } catch (_: Exception) {
-            "1.0.0"
+            "1.4.0"
         }
     }
 
@@ -44,24 +43,41 @@ object UpdateChecker {
 
     suspend fun fetchLatestRelease(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
         try {
-            // 直接请求 releases/latest 的 302 重定向，绕过 api.github.com 的 60次/小时 共享 IP 限流（403）
-            val latestUrl = URL("https://github.com/$REPO/releases/latest")
-            val conn = (latestUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "HEAD"
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                setRequestProperty("User-Agent", "Mozilla/5.0 SubPulse-Android")
-            }
-            val code = conn.responseCode
-            val location = conn.getHeaderField("Location") ?: ""
-            conn.disconnect()
+            // 最多跟踪 5 跳重定向以兼容多跳场景，同时绕过 api.github.com 限流
+            var currentUrl = "https://github.com/$REPO/releases/latest"
+            var resolvedTagUrl: String? = null
+            var lastCode = 0
 
-            if (code !in 300..399 || !location.contains("/releases/tag/")) {
-                return@withContext Result.failure(IllegalStateException("暂无已发布的版本（HTTP $code）"))
+            for (hop in 0 until 5) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 SubPulse-Android")
+                }
+                try {
+                    lastCode = conn.responseCode
+                    val location = conn.getHeaderField("Location") ?: ""
+                    if (lastCode in 300..399 && location.isNotBlank()) {
+                        val nextUrl = URL(URL(currentUrl), location).toString()
+                        if (nextUrl.contains("/releases/tag/")) {
+                            resolvedTagUrl = nextUrl
+                            break
+                        }
+                        currentUrl = nextUrl
+                    } else {
+                        break
+                    }
+                } finally {
+                    conn.disconnect()
+                }
             }
 
-            val rawTag = location.substringAfter("/releases/tag/").substringBefore("?").trim()
+            val tagUrl = resolvedTagUrl
+                ?: return@withContext Result.failure(IllegalStateException("暂无已发布的版本（HTTP $lastCode）"))
+
+            val rawTag = tagUrl.substringAfter("/releases/tag/").substringBefore("?").trim()
             val version = rawTag.removePrefix("v").removePrefix("V")
             val apkUrl = "https://github.com/$REPO/releases/download/$rawTag/SubPulse.apk"
             val htmlUrl = "https://github.com/$REPO/releases/tag/$rawTag"
@@ -84,16 +100,21 @@ object UpdateChecker {
         downloadUrl: String,
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(dir, "SubPulse-update.apk")
             if (target.exists()) target.delete()
 
-            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+            conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
                 connectTimeout = 20_000
                 readTimeout = 30_000
                 setRequestProperty("User-Agent", "SubPulse-Android")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("下载失败（HTTP $code）"))
             }
             val total = conn.contentLengthLong
             conn.inputStream.use { input ->
@@ -119,6 +140,8 @@ object UpdateChecker {
             Result.success(target)
         } catch (e: Exception) {
             Result.failure(IllegalStateException("下载失败：${e.message ?: "网络中断"}"))
+        } finally {
+            conn?.disconnect()
         }
     }
 

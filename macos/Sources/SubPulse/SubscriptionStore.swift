@@ -1,6 +1,8 @@
 import Foundation
 import AppKit
 import Combine
+import ServiceManagement
+import SubPulseCore
 
 /// 菜单栏显示样式
 enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
@@ -51,6 +53,15 @@ final class SubscriptionStore: ObservableObject {
     @Published var isRefreshingAll: Bool = false
     @Published var toastMessage: String?
 
+    @Published var isSyncingWebDAV: Bool = false
+    @Published var webDAVStatus: String?
+
+    @Published var themePreset: ThemePreset {
+        didSet {
+            UserDefaults.standard.set(themePreset.rawValue, forKey: "themePreset")
+        }
+    }
+
     @Published var refreshInterval: RefreshInterval {
         didSet {
             UserDefaults.standard.set(refreshInterval.rawValue, forKey: "refreshInterval")
@@ -66,9 +77,23 @@ final class SubscriptionStore: ObservableObject {
 
     @Published var primarySubscriptionID: UUID? {
         didSet {
-            UserDefaults.standard.set(primarySubscriptionID?.uuidString, forKey: "primarySubscriptionID")
+            if let id = primarySubscriptionID {
+                UserDefaults.standard.set(id.uuidString, forKey: "primarySubscriptionID")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "primarySubscriptionID")
+            }
         }
     }
+
+    @Published var webDAVConfig: WebDAVConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(webDAVConfig) {
+                UserDefaults.standard.set(data, forKey: "webDAVConfig")
+            }
+        }
+    }
+
+    @Published var launchAtLogin: Bool = false
 
     private var timer: Timer?
     private let storageURL: URL
@@ -80,8 +105,15 @@ final class SubscriptionStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.storageURL = dir.appendingPathComponent("subscriptions.json")
 
-        let savedInterval = UserDefaults.standard.integer(forKey: "refreshInterval")
-        self.refreshInterval = RefreshInterval(rawValue: savedInterval) ?? .min30
+        self.themePreset = ThemePreset.fromKey(UserDefaults.standard.string(forKey: "themePreset"))
+
+        // 修复首次安装 UserDefaults.integer 返回 0 误命中 .manual 的 Bug
+        if UserDefaults.standard.object(forKey: "refreshInterval") != nil {
+            let savedInterval = UserDefaults.standard.integer(forKey: "refreshInterval")
+            self.refreshInterval = RefreshInterval(rawValue: savedInterval) ?? .min30
+        } else {
+            self.refreshInterval = .min30
+        }
 
         let savedMode = UserDefaults.standard.string(forKey: "menuBarDisplayMode") ?? MenuBarDisplayMode.primaryRemaining.rawValue
         self.menuBarDisplayMode = MenuBarDisplayMode(rawValue: savedMode) ?? .primaryRemaining
@@ -92,14 +124,36 @@ final class SubscriptionStore: ObservableObject {
             self.primarySubscriptionID = nil
         }
 
-        load()
-        if primarySubscriptionID == nil, let first = items.first {
-            primarySubscriptionID = first.id
+        if let davData = UserDefaults.standard.data(forKey: "webDAVConfig"),
+           let decoded = try? JSONDecoder().decode(WebDAVConfig.self, from: davData) {
+            self.webDAVConfig = decoded
+        } else {
+            self.webDAVConfig = WebDAVConfig()
         }
+
+        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+
+        load()
+        reconcilePrimaryID()
         restartTimer()
 
         if !items.isEmpty {
             Task { await refreshAll() }
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            showToast(launchAtLogin ? "已开启开机自启" : "已关闭开机自启")
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            showToast("设置登录项失败：请先将 App 拖入应用程序目录")
         }
     }
 
@@ -110,6 +164,9 @@ final class SubscriptionStore: ObservableObject {
             return ""
         case .primaryRemaining:
             let primary = items.first(where: { $0.id == primarySubscriptionID }) ?? items.first
+            if let primary = primary, primary.isUnlimitedTraffic {
+                return "∞"
+            }
             guard let rem = primary?.remainingBytes else { return "" }
             return ByteFormatter.formatCompact(rem)
         case .lowestRemaining:
@@ -129,38 +186,75 @@ final class SubscriptionStore: ObservableObject {
         if let name = items.first(where: { $0.id == id })?.name {
             showToast("已将「\(name)」设为主机场")
         }
+        triggerAutoWebDAVPush()
     }
 
-    /// 总体剩余流量
-    var totalRemainingBytes: Int64? {
-        let valid = items.compactMap { $0.remainingBytes }
-        guard !valid.isEmpty else { return nil }
-        return valid.reduce(0, +)
-    }
-
-    func addItem(name: String, url: String, userAgent: String) {
+    func addItem(name: String, url: String, userAgent: String, websiteURL: String? = nil, resetDay: Int? = nil) {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUA = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanWeb = websiteURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         let item = SubscriptionItem(
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            url: url.trimmingCharacters(in: .whitespacesAndNewlines),
-            userAgent: userAgent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "clash.meta" : userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+            name: cleanName.isEmpty ? "未命名机场" : cleanName,
+            url: cleanURL,
+            userAgent: cleanUA.isEmpty ? "clash.meta" : cleanUA,
+            websiteURL: (cleanWeb?.isEmpty ?? true) ? nil : cleanWeb,
+            resetDay: resetDay
         )
         items.append(item)
+        reconcilePrimaryID()
         save()
+        triggerAutoWebDAVPush()
         Task { await refreshItem(id: item.id) }
     }
 
-    func updateItem(id: UUID, name: String, url: String, userAgent: String) {
+    func updateItem(id: UUID, name: String, url: String, userAgent: String, websiteURL: String? = nil, resetDay: Int? = nil) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        items[idx].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        items[idx].url = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        items[idx].userAgent = userAgent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "clash.meta" : userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUA = userAgent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanWeb = websiteURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let urlChanged = items[idx].url != cleanURL
+        items[idx].name = cleanName.isEmpty ? "未命名机场" : cleanName
+        items[idx].url = cleanURL
+        items[idx].userAgent = cleanUA.isEmpty ? "clash.meta" : cleanUA
+        items[idx].websiteURL = (cleanWeb?.isEmpty ?? true) ? nil : cleanWeb
+        items[idx].resetDay = resetDay
+        if urlChanged {
+            items[idx].resetTrafficHistoryForURLChange()
+        }
         save()
+        triggerAutoWebDAVPush()
         Task { await refreshItem(id: id) }
     }
 
     func deleteItem(id: UUID) {
         items.removeAll { $0.id == id }
+        reconcilePrimaryID()
         save()
+        triggerAutoWebDAVPush()
+    }
+
+    func moveItemUp(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        items.swapAt(idx, idx - 1)
+        save()
+        triggerAutoWebDAVPush()
+    }
+
+    func moveItemDown(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }), idx < items.count - 1 else { return }
+        items.swapAt(idx, idx + 1)
+        save()
+        triggerAutoWebDAVPush()
+    }
+
+    func copySubscriptionURL(id: UUID) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(item.url, forType: .string)
+        showToast("已复制「\(item.name)」订阅链接")
     }
 
     func refreshItem(id: UUID) async {
@@ -209,20 +303,38 @@ final class SubscriptionStore: ObservableObject {
         }
     }
 
-    /// 导出配置 JSON 到剪贴板（可直接粘贴到 Android 端导入）
+    // MARK: - 剪贴板 JSON v2 同步
+
+    func makeSyncPayload() -> SyncConfigPayload {
+        let primaryURL = items.first(where: { $0.id == primarySubscriptionID })?.url
+        let entries = items.map {
+            SyncSubscriptionEntry(
+                name: $0.name,
+                url: $0.url,
+                userAgent: $0.userAgent,
+                websiteURL: $0.websiteURL,
+                resetDay: $0.resetDay
+            )
+        }
+        return SyncConfigPayload(
+            version: 2,
+            updatedAt: Int64(Date().timeIntervalSince1970),
+            primaryUrl: primaryURL,
+            subscriptions: entries
+        )
+    }
+
     func exportToClipboard() {
-        let entries = items.map { SyncSubscriptionEntry(name: $0.name, url: $0.url, userAgent: $0.userAgent) }
-        let payload = SyncConfigPayload(subscriptions: entries)
+        let payload = makeSyncPayload()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         if let data = try? encoder.encode(payload), let str = String(data: data, encoding: .utf8) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(str, forType: .string)
-            showToast("已复制 \(entries.count) 条订阅配置到剪贴板")
+            showToast("已复制 \(payload.subscriptions.count) 条订阅配置到剪贴板")
         }
     }
 
-    /// 从剪贴板导入 JSON 配置
     func importFromClipboard() {
         guard let str = NSPasteboard.general.string(forType: .string),
               let data = str.data(using: .utf8) else {
@@ -231,27 +343,159 @@ final class SubscriptionStore: ObservableObject {
         }
         do {
             let payload = try JSONDecoder().decode(SyncConfigPayload.self, from: data)
-            var addedCount = 0
-            for entry in payload.subscriptions {
-                let cleanURL = entry.url.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cleanURL.isEmpty else { continue }
-                if !items.contains(where: { $0.url == cleanURL }) {
-                    items.append(SubscriptionItem(
-                        name: entry.name.isEmpty ? "未命名机场" : entry.name,
-                        url: cleanURL,
-                        userAgent: entry.userAgent ?? "clash.meta"
-                    ))
-                    addedCount += 1
+            let (added, updated) = mergePayload(payload, replaceOrder: false)
+            if added == 0 && updated == 0 {
+                showToast("订阅已全部存在，无需重复导入")
+            } else {
+                showToast("已导入 \(added) 条新订阅" + (updated > 0 ? "，更新 \(updated) 条配置" : ""))
+                triggerAutoWebDAVPush()
+                if added > 0 {
+                    Task { await refreshAll() }
                 }
-            }
-            save()
-            showToast("成功导入 \(addedCount) 条新订阅")
-            if addedCount > 0 {
-                Task { await refreshAll() }
             }
         } catch {
             showToast("JSON 格式不正确，无法导入")
         }
+    }
+
+    // MARK: - WebDAV 同步
+
+    func testWebDAV() async {
+        isSyncingWebDAV = true
+        webDAVStatus = "正在测试连接…"
+        defer { isSyncingWebDAV = false }
+        do {
+            try await WebDAVClient.shared.testConnection(config: webDAVConfig)
+            webDAVStatus = "连接成功"
+            showToast("WebDAV 连接测试通过")
+        } catch {
+            webDAVStatus = error.localizedDescription
+        }
+    }
+
+    func syncPushWebDAV(silent: Bool = false) async {
+        guard webDAVConfig.isConfigured else {
+            if !silent { webDAVStatus = "请先开启并填写 WebDAV 地址" }
+            return
+        }
+        isSyncingWebDAV = true
+        if !silent { webDAVStatus = "正在上传配置…" }
+        defer { isSyncingWebDAV = false }
+        do {
+            try await WebDAVClient.shared.upload(payload: makeSyncPayload(), config: webDAVConfig)
+            webDAVStatus = "已上传（\(DailyUsageHelper.relativeTimeString(for: Date()))）"
+            if !silent { showToast("已上传配置到 WebDAV") }
+        } catch {
+            webDAVStatus = "上传失败：\(error.localizedDescription)"
+        }
+    }
+
+    func syncPullWebDAV() async {
+        guard webDAVConfig.isConfigured else {
+            webDAVStatus = "请先开启并填写 WebDAV 地址"
+            return
+        }
+        isSyncingWebDAV = true
+        webDAVStatus = "正在从 WebDAV 拉取…"
+        defer { isSyncingWebDAV = false }
+        do {
+            guard let payload = try await WebDAVClient.shared.download(config: webDAVConfig) else {
+                webDAVStatus = "远端尚无配置文件，可先点击上传"
+                return
+            }
+            let (added, updated) = mergePayload(payload, replaceOrder: true)
+            webDAVStatus = "已拉取同步（新增 \(added) / 更新 \(updated)）"
+            showToast("WebDAV 配置同步完成")
+            if added > 0 || updated > 0 {
+                Task { await refreshAll() }
+            }
+        } catch {
+            webDAVStatus = "拉取失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func triggerAutoWebDAVPush() {
+        guard webDAVConfig.isConfigured && webDAVConfig.autoSync else { return }
+        Task { await syncPushWebDAV(silent: true) }
+    }
+
+    @discardableResult
+    private func mergePayload(_ payload: SyncConfigPayload, replaceOrder: Bool) -> (added: Int, updated: Int) {
+        var added = 0
+        var updated = 0
+        var byURL = Dictionary(uniqueKeysWithValues: items.map { ($0.url, $0) })
+        var orderedURLs: [String] = []
+
+        for entry in payload.subscriptions {
+            let cleanURL = entry.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanURL.isEmpty else { continue }
+            orderedURLs.append(cleanURL)
+            let cleanName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalName = cleanName.isEmpty ? "未命名机场" : cleanName
+            let finalUA = (entry.userAgent?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? "clash.meta" : entry.userAgent!.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if var existing = byURL[cleanURL] {
+                var changed = false
+                if existing.name != finalName { existing.name = finalName; changed = true }
+                if existing.userAgent != finalUA { existing.userAgent = finalUA; changed = true }
+                if let web = entry.websiteURL, !web.isEmpty, existing.websiteURL != web { existing.websiteURL = web; changed = true }
+                if let rd = entry.resetDay, existing.resetDay != rd { existing.resetDay = rd; changed = true }
+                byURL[cleanURL] = existing
+                if changed { updated += 1 }
+            } else {
+                byURL[cleanURL] = SubscriptionItem(
+                    name: finalName,
+                    url: cleanURL,
+                    userAgent: finalUA,
+                    websiteURL: entry.websiteURL,
+                    resetDay: entry.resetDay
+                )
+                added += 1
+            }
+        }
+
+        if replaceOrder {
+            var newList: [SubscriptionItem] = []
+            var seen = Set<String>()
+            for u in orderedURLs where !seen.contains(u) {
+                if let item = byURL[u] {
+                    newList.append(item)
+                    seen.insert(u)
+                }
+            }
+            for item in items where !seen.contains(item.url) {
+                if let latest = byURL[item.url] {
+                    newList.append(latest)
+                }
+            }
+            items = newList
+        } else {
+            // 保留现有顺序，末尾追加新增项
+            var newList = items.compactMap { byURL[$0.url] }
+            let existingSet = Set(items.map(\.url))
+            for u in orderedURLs where !existingSet.contains(u) {
+                if let item = byURL[u] {
+                    newList.append(item)
+                }
+            }
+            items = newList
+        }
+
+        if let pUrl = payload.primaryUrl,
+           let matched = items.first(where: { $0.url == pUrl }) {
+            primarySubscriptionID = matched.id
+        } else {
+            reconcilePrimaryID()
+        }
+        save()
+        return (added, updated)
+    }
+
+    private func reconcilePrimaryID() {
+        if let pid = primarySubscriptionID, items.contains(where: { $0.id == pid }) {
+            return
+        }
+        primarySubscriptionID = items.first?.id
     }
 
     func showToast(_ message: String) {
