@@ -174,36 +174,12 @@ struct ContentView: View {
     // MARK: - 顶部工具栏
     private var headerBar: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "waveform.path.ecg.rectangle.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(accentColor)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("SubPulse")
-                        .font(.system(size: 13, weight: .semibold))
-                    if let primary = store.items.first(where: { $0.id == store.primarySubscriptionID }) ?? store.items.first {
-                        if primary.isUnlimitedTraffic {
-                            Text("\(primary.name) · 不限流量")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        } else if let rem = primary.remainingBytes {
-                            Text("\(primary.name) 剩 \(ByteFormatter.format(rem))")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        } else {
-                            Text("订阅流量监控")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text("订阅流量监控")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Text("SubPulse")
+                    .font(.system(size: 14, weight: .semibold))
             }
 
             Spacer()
