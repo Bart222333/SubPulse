@@ -25,7 +25,6 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
         for (widgetId in appWidgetIds) {
             updateWidget(context, appWidgetManager, widgetId, repo, isRefreshing = false)
         }
-        // 注册并保持后台 30 分钟定期拉网同步
         RefreshWorker.enqueuePeriodic(context)
     }
 
@@ -33,7 +32,6 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
             requestUpdate(context, isRefreshing = true)
-            // 使用 WorkManager 执行拉网刷新，避免 BroadcastReceiver goAsync() 10s 超时 ANR
             RefreshWorker.enqueueImmediate(context)
         }
     }
@@ -61,7 +59,7 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_subpulse)
             val primary = repo.getPrimaryItem()
-            val themeColor = repo.themePreset.value.colorInt
+            val themeColor = repo.themePreset.value.resolveColorInt(context)
             val isDarkStyle = repo.widgetDarkStyle.value
             val bgAlpha = (repo.widgetOpacity.value.coerceIn(0, 100) * 255) / 100
 
@@ -75,13 +73,14 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                 R.id.widget_refresh_btn,
                 if (isDarkStyle) R.drawable.ic_widget_refresh_light else R.drawable.ic_widget_refresh
             )
-            views.setTextColor(R.id.widget_title, if (isDarkStyle) 0xFFFFFFFF.toInt() else 0xFF1C1C1E.toInt())
-            views.setTextColor(R.id.widget_detail, if (isDarkStyle) 0xF2FFFFFF.toInt() else 0xFF636366.toInt())
-            views.setTextColor(R.id.widget_status, if (isDarkStyle) 0xD9FFFFFF.toInt() else 0xFF8E8E93.toInt())
+            views.setTextColor(R.id.widget_title, if (isDarkStyle) 0xFFFFFFFF.toInt() else 0xFF181C1A.toInt())
+            views.setTextColor(R.id.widget_today, if (isDarkStyle) 0xD9FFFFFF.toInt() else 0xFF5E6662.toInt())
+            views.setTextColor(R.id.widget_detail, if (isDarkStyle) 0xD9FFFFFF.toInt() else 0xFF5E6662.toInt())
+            views.setTextColor(R.id.widget_status, if (isDarkStyle) 0xA6FFFFFF.toInt() else 0xFF8E9692.toInt())
             views.setColorStateList(
                 R.id.widget_progress,
                 "setProgressBackgroundTintList",
-                ColorStateList.valueOf(if (isDarkStyle) 0x4DFFFFFF else 0xFFE5E5EA.toInt())
+                ColorStateList.valueOf(if (isDarkStyle) 0x3DFFFFFF else 0xFFE6EAE8.toInt())
             )
 
             // 点击卡片主体打开 App
@@ -109,9 +108,11 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPending)
 
             if (primary == null) {
-                views.setTextViewText(R.id.widget_title, "SubPulse")
+                views.setTextViewText(R.id.widget_title, "Subpulse")
+                views.setTextViewText(R.id.widget_percent, "")
                 views.setTextViewText(R.id.widget_remaining, "未添加订阅")
                 views.setTextColor(R.id.widget_remaining, themeColor)
+                views.setTextViewText(R.id.widget_today, "")
                 views.setTextViewText(R.id.widget_detail, "点击打开添加机场订阅")
                 views.setTextViewText(R.id.widget_status, if (isRefreshing) "刷新中…" else "")
                 views.setProgressBar(R.id.widget_progress, 100, 0, false)
@@ -128,6 +129,16 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                     statusColor
                 }
                 views.setTextViewText(R.id.widget_title, primary.name)
+
+                val pct = if (primary.isUnlimitedTraffic) 0 else ((primary.usageRatio ?: 0f) * 100f).roundToInt().coerceIn(0, 100)
+                val pctText = when {
+                    primary.isUnlimitedTraffic -> "不限流"
+                    primary.usageRatio != null -> "$pct%"
+                    else -> ""
+                }
+                views.setTextViewText(R.id.widget_percent, pctText)
+                views.setTextColor(R.id.widget_percent, statusColor)
+
                 val remText = when {
                     primary.isUnlimitedTraffic -> "不限流量"
                     primary.remainingBytes != null -> "剩 ${ByteFormatter.format(primary.remainingBytes)}"
@@ -136,24 +147,26 @@ class SubPulseWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_remaining, remText)
                 views.setTextColor(R.id.widget_remaining, remainingColor)
 
+                val todayStr = primary.todayUsedBytes?.let { "今日 ${ByteFormatter.format(it)}" } ?: ""
+                views.setTextViewText(R.id.widget_today, todayStr)
+
                 val detailText = when {
                     primary.lastError != null -> primary.lastError
                     primary.isUnlimitedTraffic -> "已用 ${ByteFormatter.format(primary.usedBytes)}"
-                    primary.totalBytes != null -> "已用 ${ByteFormatter.format(primary.usedBytes)} / ${ByteFormatter.format(primary.totalBytes)}"
+                    primary.totalBytes != null -> "${ByteFormatter.format(primary.usedBytes)} / ${ByteFormatter.format(primary.totalBytes)}"
                     else -> primary.expireDateText
                 }
                 views.setTextViewText(R.id.widget_detail, detailText)
 
-                val timeStr = if (isRefreshing) {
+                val statusStr = if (isRefreshing) {
                     "刷新中…"
                 } else {
                     val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
                     val updated = primary.lastUpdatedMillis?.let { timeFmt.format(Date(it)) } ?: "--:--"
-                    "${primary.expireDateText} · $updated"
+                    updated
                 }
-                views.setTextViewText(R.id.widget_status, timeStr)
+                views.setTextViewText(R.id.widget_status, statusStr)
 
-                val pct = if (primary.isUnlimitedTraffic) 0 else ((primary.usageRatio ?: 0f) * 100f).roundToInt().coerceIn(0, 100)
                 views.setProgressBar(R.id.widget_progress, 100, pct, false)
                 views.setColorStateList(R.id.widget_progress, "setProgressTintList", ColorStateList.valueOf(statusColor))
             }

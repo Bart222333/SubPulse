@@ -15,9 +15,14 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:gravity="center_vertical"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:paddingStart="16dp"
+        android:paddingTop="13dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="13dp">
 
+        <!-- 顶行：机场名 + 百分比 + 刷新按钮 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -30,80 +35,105 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
+                android:fontFamily="@font/plus_jakarta_sans_semibold"
                 android:maxLines="1"
-                android:shadowColor="#99000000"
-                android:shadowDx="0"
-                android:shadowDy="1"
-                android:shadowRadius="3"
-                android:text="SubPulse"
+                android:text="Subpulse"
                 android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/widget_percent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:fontFamily="@font/plus_jakarta_sans_semibold"
+                android:text="51%"
+                android:textColor="#4E9A7E"
+                android:textSize="12sp" />
 
             <ImageButton
                 android:id="@+id/widget_refresh_btn"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
                 android:background="@android:color/transparent"
                 android:contentDescription="刷新流量"
-                android:padding="6dp"
+                android:padding="5dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_widget_refresh_light" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/widget_remaining"
-            android:layout_width="wrap_content"
+        <!-- 主视觉：大号剩余流量 + 今日消耗 -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:shadowColor="#AA000000"
-            android:shadowDx="0"
-            android:shadowDy="1.5"
-            android:shadowRadius="4"
-            android:text="剩 --"
-            android:textColor="#FFFFFF"
-            android:textSize="22sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="3dp"
+            android:gravity="bottom"
+            android:orientation="horizontal">
 
+            <TextView
+                android:id="@+id/widget_remaining"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="@font/plus_jakarta_sans_bold"
+                android:maxLines="1"
+                android:text="剩 --"
+                android:textColor="#FFFFFF"
+                android:textSize="23sp" />
+
+            <TextView
+                android:id="@+id/widget_today"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:fontFamily="@font/plus_jakarta_sans_medium"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="#D9FFFFFF"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <!-- 圆角胶囊进度条 -->
         <ProgressBar
             android:id="@+id/widget_progress"
-            style="@android:style/Widget.ProgressBar.Horizontal"
+            style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
             android:layout_height="6dp"
             android:layout_marginTop="8dp"
             android:max="100"
             android:progress="0"
-            android:progressBackgroundTint="#4DFFFFFF" />
+            android:progressDrawable="@drawable/widget_progress" />
 
-        <TextView
-            android:id="@+id/widget_detail"
+        <!-- 底行：已用/总量 + 到期与更新时间 -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:shadowColor="#99000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="3"
-            android:text="已用 -- / --"
-            android:textColor="#F2FFFFFF"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="7dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:shadowColor="#99000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="3"
-            android:text=""
-            android:textColor="#D9FFFFFF"
-            android:textSize="10.5sp" />
+            <TextView
+                android:id="@+id/widget_detail"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="已用 -- / --"
+                android:textColor="#D9FFFFFF"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/widget_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text=""
+                android:textColor="#A6FFFFFF"
+                android:textSize="10.5sp" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>
