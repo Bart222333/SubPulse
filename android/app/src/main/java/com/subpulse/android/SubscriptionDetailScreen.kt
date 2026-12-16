@@ -312,20 +312,20 @@ fun SubscriptionDetailScreen(
 
                     Spacer(Modifier.height(16.dp))
 
+                    // 柱状图与日期标签分两行布局，确保所有日期标签严格水平对齐
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(84.dp),
+                            .height(64.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
                         points.forEachIndexed { idx, pt ->
                             val frac = (pt.bytes.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
                             val isToday = idx == points.lastIndex
-                            Column(
+                            Box(
                                 modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Bottom
+                                contentAlignment = Alignment.BottomCenter
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -340,10 +340,26 @@ fun SubscriptionDetailScreen(
                                             }
                                         )
                                 )
-                                Spacer(Modifier.height(5.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        points.forEachIndexed { idx, pt ->
+                            val isToday = idx == points.lastIndex
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
                                     text = if (isToday) "今日" else pt.shortLabel,
                                     fontSize = 10.sp,
+                                    maxLines = 1,
                                     color = if (isToday) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
