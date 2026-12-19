@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var editingItem: SubscriptionItem?
     @State private var showingSyncSheet = false
     @State private var expandedID: UUID?
+    @State private var expandedApiProvider: ApiProvider?
     @State private var pendingDeleteItem: SubscriptionItem?
 
     private var accentColor: Color { store.themePreset.color }
@@ -16,7 +17,7 @@ struct ContentView: View {
         NavigationView {
             ZStack(alignment: .bottom) {
                 Group {
-                    if store.items.isEmpty {
+                    if store.items.isEmpty && !store.apiState.hasAnyKey {
                         emptyStateView
                     } else {
                         List {
@@ -103,6 +104,27 @@ struct ContentView: View {
                                     store.moveItems(from: source, to: destination)
                                 }
                             }
+
+                            Section(header: Text("API 用量")) {
+                                ForEach(ApiProvider.allCases) { provider in
+                                    ApiCardRow(
+                                        provider: provider,
+                                        snapshot: store.apiState.snapshot(for: provider),
+                                        hasKey: !store.apiState.apiKey(for: provider).isEmpty,
+                                        isRefreshing: store.isRefreshingApi,
+                                        accentColor: accentColor,
+                                        isExpanded: expandedApiProvider == provider,
+                                        onOpenSettings: { showingSyncSheet = true },
+                                        onRefresh: { Task { await store.refreshApiUsage() } }
+                                    )
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            expandedApiProvider = (expandedApiProvider == provider) ? nil : provider
+                                        }
+                                    }
+                                }
+                            }
                         }
                         .listStyle(.insetGrouped)
                         .refreshable {
@@ -136,7 +158,7 @@ struct ContentView: View {
                     if store.items.count > 1 {
                         EditButton()
                     }
-                    if !store.items.isEmpty {
+                    if !store.items.isEmpty || store.apiState.hasAnyKey {
                         Button {
                             Task { await store.refreshAll() }
                         } label: {
@@ -219,6 +241,13 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
             }
             .padding(.top, 4)
+
+            Button {
+                showingSyncSheet = true
+            } label: {
+                Label("填写 Wokey / DeepSeek API Key", systemImage: "key")
+            }
+            .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -496,6 +525,8 @@ struct SyncSheetView: View {
     @State private var checkingUpdate = false
     @State private var updateMessage: String?
     @State private var foundRelease: ReleaseInfo?
+    @State private var formWokeyKey: String = ""
+    @State private var formDeepseekKey: String = ""
 
     private var accentColor: Color { store.themePreset.color }
 
@@ -529,6 +560,23 @@ struct SyncSheetView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
+                }
+
+                Section(
+                    header: Text("API 用量（Wokey / DeepSeek）"),
+                    footer: Text("填写后主界面显示余额与用量；Key 随 WebDAV / 剪贴板同步到其他设备。")
+                ) {
+                    SecureField("Wokey API Key", text: $formWokeyKey)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    SecureField("DeepSeek API Key", text: $formDeepseekKey)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Button {
+                        store.updateApiKeys(wokeyKey: formWokeyKey, deepseekKey: formDeepseekKey)
+                    } label: {
+                        Label("保存 API Key", systemImage: "key")
+                    }
                 }
 
                 Section(
@@ -584,7 +632,7 @@ struct SyncSheetView: View {
                     } label: {
                         Label("导出订阅到剪贴板", systemImage: "doc.on.doc")
                     }
-                    .disabled(store.items.isEmpty)
+                    .disabled(store.items.isEmpty && !store.apiState.hasAnyKey)
 
                     Button {
                         store.importFromClipboard()
@@ -651,6 +699,10 @@ struct SyncSheetView: View {
             }
             .navigationTitle("设置与同步")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                formWokeyKey = store.apiState.wokeyApiKey
+                formDeepseekKey = store.apiState.deepseekApiKey
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
