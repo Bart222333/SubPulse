@@ -50,6 +50,12 @@ class SubscriptionRepository private constructor(context: Context) {
     private val _isRefreshingAll = MutableStateFlow(false)
     val isRefreshingAll: StateFlow<Boolean> = _isRefreshingAll.asStateFlow()
 
+    private val _apiState = MutableStateFlow(ApiUsageState())
+    val apiState: StateFlow<ApiUsageState> = _apiState.asStateFlow()
+
+    private val _isRefreshingApi = MutableStateFlow(false)
+    val isRefreshingApi: StateFlow<Boolean> = _isRefreshingApi.asStateFlow()
+
     init {
         load()
     }
@@ -220,7 +226,7 @@ class SubscriptionRepository private constructor(context: Context) {
     }
 
     fun refreshAll() {
-        if (_items.value.isEmpty()) return
+        if (_items.value.isEmpty() && !_apiState.value.hasAnyKey) return
         scope.launch {
             _isRefreshingAll.value = true
             try {
@@ -233,7 +239,8 @@ class SubscriptionRepository private constructor(context: Context) {
 
     suspend fun refreshAllSuspend() = coroutineScope {
         val currentIds = _items.value.map { it.id }
-        if (currentIds.isEmpty()) return@coroutineScope
+        if (currentIds.isEmpty() && !_apiState.value.hasAnyKey) return@coroutineScope
+        val apiJob = async(Dispatchers.IO) { refreshApiUsageSuspend() }
         currentIds.map { id ->
             async(Dispatchers.IO) {
                 val target = _items.value.firstOrNull { it.id == id } ?: return@async
@@ -261,7 +268,149 @@ class SubscriptionRepository private constructor(context: Context) {
                 }
             }
         }.awaitAll()
+        apiJob.await()
         save()
+    }
+
+    // MARK: - API 用量模块（Wokey / DeepSeek）
+
+    fun updateApiKeys(wokeyKey: String, deepseekKey: String): Boolean {
+        val (next, changed) = _apiState.value.withUpdatedApiKeys(wokeyKey, deepseekKey)
+        if (!changed) return false
+        _apiState.value = next
+        saveApiState()
+        triggerAutoWebDAVPush()
+        refreshApiUsage()
+        return true
+    }
+
+    fun refreshApiUsage() {
+        scope.launch { refreshApiUsageSuspend() }
+    }
+
+    suspend fun refreshApiUsageSuspend() {
+        if (!_apiState.value.hasAnyKey || _isRefreshingApi.value) return
+        _isRefreshingApi.value = true
+        try {
+            for (provider in ApiProvider.entries) {
+                val key = _apiState.value.apiKey(provider)
+                if (key.isEmpty()) continue
+                val now = System.currentTimeMillis()
+                val current = _apiState.value.snapshot(provider)
+                val nextSnapshot = when (provider) {
+                    ApiProvider.WOKEY -> ApiUsageFetcher.fetchWokey(key).fold(
+                        onSuccess = { result ->
+                            current.copy(
+                                currency = ApiProvider.WOKEY.currency,
+                                totalUsed = result.usage?.totalUsd ?: current.totalUsed,
+                                requestCount = result.usage?.requestCount ?: current.requestCount,
+                                inputTokens = result.usage?.inputTokens ?: current.inputTokens,
+                                outputTokens = result.usage?.outputTokens ?: current.outputTokens,
+                                todayUsed = result.keyUsage?.todayUsed ?: current.todayUsed,
+                                weeklyUsed = result.keyUsage?.weeklyUsed ?: current.weeklyUsed,
+                                monthlyUsed = result.keyUsage?.monthlyUsed ?: current.monthlyUsed
+                            ).withAppliedBalance(result.balance.availableUsd, now)
+                        },
+                        // 刷新失败保留上次数据，仅记录错误状态
+                        onFailure = { err ->
+                            current.copy(lastUpdatedMillis = now, lastError = err.message ?: "刷新失败")
+                        }
+                    )
+                    ApiProvider.DEEPSEEK -> ApiUsageFetcher.fetchDeepSeek(key).fold(
+                        onSuccess = { info ->
+                            current.copy(
+                                currency = info.currency,
+                                isAvailable = info.isAvailable
+                            ).withAppliedBalance(info.totalBalance, now)
+                        },
+                        onFailure = { err ->
+                            current.copy(lastUpdatedMillis = now, lastError = err.message ?: "刷新失败")
+                        }
+                    )
+                }
+                _apiState.update { it.withSnapshot(provider, nextSnapshot) }
+                saveApiState()
+            }
+        } finally {
+            _isRefreshingApi.value = false
+        }
+    }
+
+    private fun saveApiState() {
+        val state = _apiState.value
+        fun snapshotJson(snap: ApiUsageSnapshot): JSONObject = JSONObject().apply {
+            snap.balance?.let { put("balance", it) }
+            put("currency", snap.currency)
+            snap.isAvailable?.let { put("isAvailable", it) }
+            snap.totalUsed?.let { put("totalUsed", it) }
+            snap.requestCount?.let { put("requestCount", it) }
+            snap.inputTokens?.let { put("inputTokens", it) }
+            snap.outputTokens?.let { put("outputTokens", it) }
+            snap.todayUsed?.let { put("todayUsed", it) }
+            snap.weeklyUsed?.let { put("weeklyUsed", it) }
+            snap.monthlyUsed?.let { put("monthlyUsed", it) }
+            snap.lastUpdatedMillis?.let { put("lastUpdatedMillis", it) }
+            snap.lastError?.let { put("lastError", it) }
+            if (snap.dailySpendHistory.isNotEmpty()) {
+                val histObj = JSONObject()
+                snap.dailySpendHistory.forEach { (k, v) -> histObj.put(k, v) }
+                put("dailySpendHistory", histObj)
+            }
+            snap.lastKnownBalance?.let { put("lastKnownBalance", it) }
+            snap.lastBalanceDateKey?.let { put("lastBalanceDateKey", it) }
+        }
+        val obj = JSONObject().apply {
+            put("wokeyApiKey", state.wokeyApiKey)
+            put("deepseekApiKey", state.deepseekApiKey)
+            put("wokey", snapshotJson(state.wokey))
+            put("deepseek", snapshotJson(state.deepseek))
+        }
+        prefs.edit().putString(KEY_API_STATE, obj.toString()).apply()
+    }
+
+    private fun loadApiState() {
+        val raw = prefs.getString(KEY_API_STATE, null) ?: return
+        runCatching {
+            fun parseSnapshot(obj: JSONObject?, fallbackCurrency: String): ApiUsageSnapshot {
+                if (obj == null) return ApiUsageSnapshot(currency = fallbackCurrency)
+                fun optDouble(key: String): Double? =
+                    if (obj.has(key) && !obj.isNull(key)) obj.optDouble(key) else null
+                fun optLong(key: String): Long? =
+                    if (obj.has(key) && !obj.isNull(key)) obj.optLong(key) else null
+                val history = mutableMapOf<String, Double>()
+                obj.optJSONObject("dailySpendHistory")?.let { hObj ->
+                    val keys = hObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        history[k] = hObj.optDouble(k, 0.0)
+                    }
+                }
+                return ApiUsageSnapshot(
+                    balance = optDouble("balance"),
+                    currency = obj.optString("currency", fallbackCurrency),
+                    isAvailable = if (obj.has("isAvailable") && !obj.isNull("isAvailable")) obj.optBoolean("isAvailable") else null,
+                    totalUsed = optDouble("totalUsed"),
+                    requestCount = optLong("requestCount"),
+                    inputTokens = optLong("inputTokens"),
+                    outputTokens = optLong("outputTokens"),
+                    todayUsed = optDouble("todayUsed"),
+                    weeklyUsed = optDouble("weeklyUsed"),
+                    monthlyUsed = optDouble("monthlyUsed"),
+                    lastUpdatedMillis = optLong("lastUpdatedMillis"),
+                    lastError = if (obj.has("lastError") && !obj.isNull("lastError")) obj.optString("lastError") else null,
+                    dailySpendHistory = history,
+                    lastKnownBalance = optDouble("lastKnownBalance"),
+                    lastBalanceDateKey = if (obj.has("lastBalanceDateKey") && !obj.isNull("lastBalanceDateKey")) obj.optString("lastBalanceDateKey") else null
+                )
+            }
+            val root = JSONObject(raw)
+            _apiState.value = ApiUsageState(
+                wokeyApiKey = root.optString("wokeyApiKey", ""),
+                deepseekApiKey = root.optString("deepseekApiKey", ""),
+                wokey = parseSnapshot(root.optJSONObject("wokey"), ApiProvider.WOKEY.currency),
+                deepseek = parseSnapshot(root.optJSONObject("deepseek"), ApiProvider.DEEPSEEK.currency)
+            )
+        }
     }
 
     // MARK: - 剪贴板 / WebDAV JSON v2 同步
@@ -283,6 +432,9 @@ class SubscriptionRepository private constructor(context: Context) {
             put("updatedAt", System.currentTimeMillis() / 1000L)
             if (primaryUrl != null) put("primaryUrl", primaryUrl)
             put("subscriptions", arr)
+            // v1.6：API 用量模块 key（旧版本忽略未知字段，向后兼容）
+            if (_apiState.value.wokeyApiKey.isNotEmpty()) put("wokeyApiKey", _apiState.value.wokeyApiKey)
+            if (_apiState.value.deepseekApiKey.isNotEmpty()) put("deepseekApiKey", _apiState.value.deepseekApiKey)
         }.toString(2)
     }
 
@@ -350,6 +502,28 @@ class SubscriptionRepository private constructor(context: Context) {
             }
 
             _items.value = nextList
+
+            // 同步 API key（远端为空时不覆盖本地已有 key）
+            val remoteWokey = if (root.has("wokeyApiKey") && !root.isNull("wokeyApiKey")) {
+                root.optString("wokeyApiKey").trim()
+            } else ""
+            val remoteDeepseek = if (root.has("deepseekApiKey") && !root.isNull("deepseekApiKey")) {
+                root.optString("deepseekApiKey").trim()
+            } else ""
+            var apiKeysChanged = false
+            if (remoteWokey.isNotEmpty() || remoteDeepseek.isNotEmpty()) {
+                val (nextApiState, changed) = _apiState.value.withUpdatedApiKeys(
+                    wokeyKey = remoteWokey.ifEmpty { _apiState.value.wokeyApiKey },
+                    deepseekKey = remoteDeepseek.ifEmpty { _apiState.value.deepseekApiKey }
+                )
+                if (changed) {
+                    _apiState.value = nextApiState
+                    saveApiState()
+                    apiKeysChanged = true
+                    updated++
+                }
+            }
+
             if (primaryUrl != null) {
                 val matched = nextList.firstOrNull { it.url == primaryUrl }
                 if (matched != null) {
@@ -363,7 +537,7 @@ class SubscriptionRepository private constructor(context: Context) {
 
             if (added > 0 || updated > 0 || replaceOrder) {
                 save()
-                if (added > 0) refreshAll()
+                if (added > 0 || apiKeysChanged) refreshAll()
             }
             Result.success(added to updated)
         } catch (e: Exception) {
@@ -481,6 +655,7 @@ class SubscriptionRepository private constructor(context: Context) {
     }
 
     private fun load() {
+        loadApiState()
         _themePreset.value = ThemePreset.fromKey(prefs.getString(KEY_THEME_PRESET, null))
         _widgetOpacity.value = prefs.getInt(KEY_WIDGET_OPACITY, 22).coerceIn(0, 100)
         _widgetDarkStyle.value = prefs.getBoolean(KEY_WIDGET_DARK_STYLE, true)
@@ -577,6 +752,7 @@ class SubscriptionRepository private constructor(context: Context) {
         const val KEY_WIDGET_OPACITY = "widget_opacity"
         const val KEY_WIDGET_DARK_STYLE = "widget_dark_style"
         const val KEY_WEBDAV_CONFIG = "webdav_config_json"
+        const val KEY_API_STATE = "api_usage_state_json"
 
         @Volatile
         private var INSTANCE: SubscriptionRepository? = null

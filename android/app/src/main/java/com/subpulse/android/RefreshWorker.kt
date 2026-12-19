@@ -23,7 +23,7 @@ class RefreshWorker(
     override suspend fun doWork(): Result {
         val repo = SubscriptionRepository.getInstance(applicationContext)
         repo.reloadFromDisk()
-        if (repo.items.value.isEmpty()) {
+        if (repo.items.value.isEmpty() && !repo.apiState.value.hasAnyKey) {
             SubPulseWidgetProvider.requestUpdate(applicationContext, isRefreshing = false)
             return Result.success()
         }

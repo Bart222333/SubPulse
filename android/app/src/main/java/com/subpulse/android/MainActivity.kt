@@ -135,6 +135,8 @@ fun SubPulseAppRoot(repository: SubscriptionRepository) {
     val webDAVStatus by repository.webDAVStatus.collectAsState()
     val refreshingIds by repository.refreshingIds.collectAsState()
     val isRefreshingAll by repository.isRefreshingAll.collectAsState()
+    val apiState by repository.apiState.collectAsState()
+    val isRefreshingApi by repository.isRefreshingApi.collectAsState()
 
     var route by remember { mutableStateOf<ScreenRoute>(ScreenRoute.Home) }
     var showFormDialog by remember { mutableStateOf(false) }
@@ -254,7 +256,7 @@ fun SubPulseAppRoot(repository: SubscriptionRepository) {
                             )
 
                             Surface(
-                                onClick = { if (!isRefreshingAll && items.isNotEmpty()) repository.refreshAll() },
+                                onClick = { if (!isRefreshingAll && (items.isNotEmpty() || apiState.hasAnyKey)) repository.refreshAll() },
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surface,
                                 shadowElevation = 1.dp,
@@ -271,7 +273,7 @@ fun SubPulseAppRoot(repository: SubscriptionRepository) {
                                         Icon(
                                             imageVector = Icons.Rounded.Refresh,
                                             contentDescription = "刷新全部",
-                                            tint = if (items.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                            tint = if (items.isEmpty() && !apiState.hasAnyKey) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                                             else MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -281,7 +283,7 @@ fun SubPulseAppRoot(repository: SubscriptionRepository) {
                         }
                     }
                 ) { innerPadding ->
-                    if (items.isEmpty()) {
+                    if (items.isEmpty() && !apiState.hasAnyKey) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -298,7 +300,7 @@ fun SubPulseAppRoot(repository: SubscriptionRepository) {
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = "点击右下角 + 添加订阅链接，或点左下角设置通过 WebDAV / 剪贴板导入配置。",
+                                    text = "点击右下角 + 添加订阅链接，或点左下角设置导入配置、填写 Wokey / DeepSeek API Key。",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -347,6 +349,31 @@ fun SubPulseAppRoot(repository: SubscriptionRepository) {
                                         showFormDialog = true
                                     },
                                     onRequestDelete = { pendingDeleteItem = item }
+                                )
+                            }
+
+                            item(key = "api_section_header") {
+                                Text(
+                                    text = "API 用量",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+
+                            itemsIndexed(
+                                ApiProvider.entries,
+                                key = { _, provider -> "api_${provider.name}" }
+                            ) { _, provider ->
+                                ApiCard(
+                                    provider = provider,
+                                    snapshot = apiState.snapshot(provider),
+                                    hasKey = apiState.apiKey(provider).isNotEmpty(),
+                                    isRefreshing = isRefreshingApi,
+                                    primaryColor = accentColor,
+                                    onOpenSettings = { route = ScreenRoute.Settings },
+                                    onRefresh = { repository.refreshApiUsage() }
                                 )
                             }
                         }

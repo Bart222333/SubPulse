@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.Palette
@@ -46,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +81,9 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val apiState by repository.apiState.collectAsState()
+    var wokeyKeyText by remember(apiState.wokeyApiKey) { mutableStateOf(apiState.wokeyApiKey) }
+    var deepseekKeyText by remember(apiState.deepseekApiKey) { mutableStateOf(apiState.deepseekApiKey) }
 
     var davEnabled by remember(webDAVConfig) { mutableStateOf(webDAVConfig.enabled) }
     var davUrl by remember(webDAVConfig) { mutableStateOf(webDAVConfig.serverUrl) }
@@ -290,7 +295,50 @@ fun SettingsScreen(
                 )
             }
 
-            // 2. WebDAV 同步
+            // 2. API 用量模块 key
+            SettingsGroupCard(
+                icon = Icons.Rounded.Key,
+                title = "API 用量（Wokey / DeepSeek）",
+                accentColor = primaryColor
+            ) {
+                Text(
+                    text = "填写后主界面显示余额与用量；Key 随 WebDAV / 剪贴板同步到其他设备。",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = wokeyKeyText,
+                    onValueChange = { wokeyKeyText = it },
+                    label = { Text("Wokey API Key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = deepseekKeyText,
+                    onValueChange = { deepseekKeyText = it },
+                    label = { Text("DeepSeek API Key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        val changed = repository.updateApiKeys(wokeyKeyText, deepseekKeyText)
+                        Toast.makeText(
+                            context,
+                            if (changed) "已保存 API Key" else "API Key 未变化",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("保存 API Key", fontSize = 13.sp)
+                }
+            }
+
+            // 3. WebDAV 同步
             SettingsGroupCard(
                 icon = Icons.Rounded.CloudSync,
                 title = "WebDAV 云端 / NAS 同步",
@@ -414,7 +462,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. 剪贴板导入导出
+            // 4. 剪贴板导入导出
             SettingsGroupCard(
                 icon = Icons.Rounded.ContentCopy,
                 title = "剪贴板跨端同步",
@@ -435,7 +483,7 @@ fun SettingsScreen(
                             cm.setPrimaryClip(ClipData.newPlainText("Subpulse", repository.exportJson()))
                             Toast.makeText(context, "已复制 $itemCount 条订阅配置", Toast.LENGTH_SHORT).show()
                         },
-                        enabled = itemCount > 0,
+                        enabled = itemCount > 0 || apiState.hasAnyKey,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -474,7 +522,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. 应用更新
+            // 5. 应用更新
             SettingsGroupCard(
                 icon = Icons.Rounded.SystemUpdate,
                 title = "应用版本与更新",

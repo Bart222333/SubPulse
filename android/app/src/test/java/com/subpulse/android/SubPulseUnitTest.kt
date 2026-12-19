@@ -131,6 +131,87 @@ class SubPulseUnitTest {
     }
 
     @Test
+    fun apiUsage_parsesWokeyAndDeepSeekFixtures() {
+        val balance = ApiUsageFetcher.parseWokeyBalance(
+            """{"userId":"10734","availableUsd":4.086373,"reservedUsd":0}"""
+        )
+        assertEquals(4.086373, balance.availableUsd, 0.000001)
+        assertEquals(0.0, balance.reservedUsd!!, 0.000001)
+
+        val usage = ApiUsageFetcher.parseWokeyUsage(
+            """{"requestCount":347,"totalUsd":0.913627,"inputTokens":46820065,"outputTokens":181999}"""
+        )
+        assertEquals(347L, usage.requestCount)
+        assertEquals(0.913627, usage.totalUsd!!, 0.000001)
+        assertEquals(46_820_065L, usage.inputTokens)
+        assertEquals(181_999L, usage.outputTokens)
+
+        val keyUsage = ApiUsageFetcher.parseWokeyKeyUsage(
+            """{"usage_daily":0.12,"usage_weekly":0.5,"usage_monthly":0.913627}"""
+        )
+        assertEquals(0.12, keyUsage.todayUsed!!, 0.000001)
+
+        val deepseek = ApiUsageFetcher.parseDeepSeekBalance(
+            """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"4.01","granted_balance":"0.00","topped_up_balance":"4.01"}]}"""
+        )
+        assertTrue(deepseek.isAvailable)
+        assertEquals("CNY", deepseek.currency)
+        assertEquals(4.01, deepseek.totalBalance, 0.000001)
+
+        val multi = ApiUsageFetcher.parseDeepSeekBalance(
+            """{"is_available":false,"balance_infos":[{"currency":"USD","total_balance":"1.00"},{"currency":"CNY","total_balance":"9.90"}]}"""
+        )
+        assertEquals("CNY", multi.currency)
+        assertEquals(9.90, multi.totalBalance, 0.000001)
+        assertFalse(multi.isAvailable)
+    }
+
+    @Test
+    fun apiUsage_dailySpendFromBalanceSnapshots() {
+        val d1 = makeMillis(2026, 6, 10, 9)
+        val d1Later = makeMillis(2026, 6, 10, 18)
+        val d1TopUp = makeMillis(2026, 6, 10, 20)
+        val d2 = makeMillis(2026, 6, 11, 10)
+
+        var snap = ApiUsageSnapshot(currency = "CNY")
+        snap = snap.withAppliedBalance(10.0, d1)
+        assertEquals(0.0, snap.todaySpend(d1)!!, 0.000001)
+        assertFalse(snap.isLowBalance)
+
+        snap = snap.withAppliedBalance(8.5, d1Later)
+        assertEquals(1.5, snap.todaySpend(d1Later)!!, 0.000001)
+
+        // 充值上涨不增加今日花费
+        snap = snap.withAppliedBalance(20.0, d1TopUp)
+        assertEquals(1.5, snap.todaySpend(d1TopUp)!!, 0.000001)
+
+        snap = snap.withAppliedBalance(19.0, d2)
+        val points = snap.recentDailySpend(7, d2)
+        assertEquals(7, points.size)
+        assertEquals(1.5, points[5].amount, 0.000001)
+        assertEquals(1.0, points[6].amount, 0.000001)
+
+        snap = snap.withAppliedBalance(4.01, d2)
+        assertTrue(snap.isLowBalance)
+
+        // 换 key 重置；未变的 key 不重置
+        var state = ApiUsageState()
+        state = state.copy(wokey = state.wokey.withAppliedBalance(4.09, d1))
+        val (afterFill, changed1) = state.withUpdatedApiKeys("key-a", "")
+        assertTrue(changed1)
+        assertNull(afterFill.wokey.balance)
+        val refilled = afterFill.copy(wokey = afterFill.wokey.withAppliedBalance(4.09, d1))
+        val (afterSecond, changed2) = refilled.withUpdatedApiKeys("key-a", "key-b")
+        assertTrue(changed2)
+        assertNotNull(afterSecond.wokey.balance)
+
+        assertEquals("$4.09", MoneyFormatter.format(4.086373, "USD"))
+        assertEquals("¥4.01", MoneyFormatter.format(4.01, "CNY"))
+        assertEquals("4682万", MoneyFormatter.formatTokens(46_820_065L))
+        assertEquals("18.2万", MoneyFormatter.formatTokens(181_999L))
+    }
+
+    @Test
     fun versionComparison_works() {
         assertTrue(UpdateChecker.isNewerVersion("v1.4.0", "1.3.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.3.0", "1.3.0"))
