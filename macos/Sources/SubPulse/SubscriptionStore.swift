@@ -56,6 +56,16 @@ final class SubscriptionStore: ObservableObject {
     @Published var isSyncingWebDAV: Bool = false
     @Published var webDAVStatus: String?
 
+    /// API 用量模块状态（key + 余额快照，与 WebDAV 配置同模式存 UserDefaults）
+    @Published var apiState: ApiUsageState {
+        didSet {
+            if let data = try? JSONEncoder().encode(apiState) {
+                UserDefaults.standard.set(data, forKey: "apiUsageState")
+            }
+        }
+    }
+    @Published var isRefreshingApi: Bool = false
+
     @Published var themePreset: ThemePreset {
         didSet {
             UserDefaults.standard.set(themePreset.rawValue, forKey: "themePreset")
@@ -131,13 +141,20 @@ final class SubscriptionStore: ObservableObject {
             self.webDAVConfig = WebDAVConfig()
         }
 
+        if let apiData = UserDefaults.standard.data(forKey: "apiUsageState"),
+           let decoded = try? JSONDecoder().decode(ApiUsageState.self, from: apiData) {
+            self.apiState = decoded
+        } else {
+            self.apiState = ApiUsageState()
+        }
+
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
 
         load()
         reconcilePrimaryID()
         restartTimer()
 
-        if !items.isEmpty {
+        if !items.isEmpty || apiState.hasAnyKey {
             Task { await refreshAll() }
         }
     }
@@ -279,7 +296,7 @@ final class SubscriptionStore: ObservableObject {
     }
 
     func refreshIfNeeded(minIntervalSeconds: TimeInterval = 30) {
-        guard !items.isEmpty, !isRefreshingAll else { return }
+        guard !items.isEmpty || apiState.hasAnyKey, !isRefreshingAll else { return }
         if let last = lastAutoRefreshDate, Date().timeIntervalSince(last) < minIntervalSeconds {
             return
         }
@@ -288,7 +305,7 @@ final class SubscriptionStore: ObservableObject {
     }
 
     func refreshAll() async {
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty || apiState.hasAnyKey else { return }
         lastAutoRefreshDate = Date()
         isRefreshingAll = true
         defer { isRefreshingAll = false }
@@ -300,6 +317,63 @@ final class SubscriptionStore: ObservableObject {
                     await self.refreshItem(id: id)
                 }
             }
+            group.addTask {
+                await self.refreshApiUsage()
+            }
+        }
+    }
+
+    // MARK: - API 用量模块（Wokey / DeepSeek）
+
+    func updateApiKeys(wokeyKey: String, deepseekKey: String) {
+        var next = apiState
+        let changed = next.updateApiKeys(wokeyKey: wokeyKey, deepseekKey: deepseekKey)
+        guard changed else {
+            showToast("API Key 未变化")
+            return
+        }
+        apiState = next
+        showToast("已保存 API Key")
+        triggerAutoWebDAVPush()
+        Task { await refreshApiUsage() }
+    }
+
+    func refreshApiUsage() async {
+        guard apiState.hasAnyKey, !isRefreshingApi else { return }
+        isRefreshingApi = true
+        defer { isRefreshingApi = false }
+
+        for provider in ApiProvider.allCases {
+            let key = apiState.apiKey(for: provider)
+            guard !key.isEmpty else { continue }
+            var snapshot = apiState.snapshot(for: provider)
+            do {
+                switch provider {
+                case .wokey:
+                    let result = try await ApiUsageFetcher.shared.fetchWokey(apiKey: key)
+                    snapshot.currency = ApiProvider.wokey.currency
+                    snapshot.totalUsed = result.usage?.totalUsd ?? snapshot.totalUsed
+                    snapshot.requestCount = result.usage?.requestCount ?? snapshot.requestCount
+                    snapshot.inputTokens = result.usage?.inputTokens ?? snapshot.inputTokens
+                    snapshot.outputTokens = result.usage?.outputTokens ?? snapshot.outputTokens
+                    snapshot.todayUsed = result.keyUsage?.todayUsed ?? snapshot.todayUsed
+                    snapshot.weeklyUsed = result.keyUsage?.weeklyUsed ?? snapshot.weeklyUsed
+                    snapshot.monthlyUsed = result.keyUsage?.monthlyUsed ?? snapshot.monthlyUsed
+                    snapshot.applyBalance(result.balance.availableUsd)
+                case .deepseek:
+                    let info = try await ApiUsageFetcher.shared.fetchDeepSeek(apiKey: key)
+                    snapshot.currency = info.currency
+                    snapshot.isAvailable = info.isAvailable
+                    snapshot.applyBalance(info.totalBalance)
+                }
+            } catch {
+                // 刷新失败保留上次数据，仅记录错误状态
+                snapshot.lastError = error.localizedDescription
+                snapshot.lastUpdated = Date()
+            }
+            var next = apiState
+            next.setSnapshot(snapshot, for: provider)
+            apiState = next
         }
     }
 
@@ -320,7 +394,9 @@ final class SubscriptionStore: ObservableObject {
             version: 2,
             updatedAt: Int64(Date().timeIntervalSince1970),
             primaryUrl: primaryURL,
-            subscriptions: entries
+            subscriptions: entries,
+            wokeyApiKey: apiState.wokeyApiKey.isEmpty ? nil : apiState.wokeyApiKey,
+            deepseekApiKey: apiState.deepseekApiKey.isEmpty ? nil : apiState.deepseekApiKey
         )
     }
 
@@ -343,13 +419,13 @@ final class SubscriptionStore: ObservableObject {
         }
         do {
             let payload = try JSONDecoder().decode(SyncConfigPayload.self, from: data)
-            let (added, updated) = mergePayload(payload, replaceOrder: false)
+            let (added, updated, apiKeysChanged) = mergePayload(payload, replaceOrder: false)
             if added == 0 && updated == 0 {
                 showToast("订阅已全部存在，无需重复导入")
             } else {
                 showToast("已导入 \(added) 条新订阅" + (updated > 0 ? "，更新 \(updated) 条配置" : ""))
                 triggerAutoWebDAVPush()
-                if added > 0 {
+                if added > 0 || apiKeysChanged {
                     Task { await refreshAll() }
                 }
             }
@@ -403,10 +479,10 @@ final class SubscriptionStore: ObservableObject {
                 webDAVStatus = "远端尚无配置文件，可先点击上传"
                 return
             }
-            let (added, updated) = mergePayload(payload, replaceOrder: true)
+            let (added, updated, apiKeysChanged) = mergePayload(payload, replaceOrder: true)
             webDAVStatus = "已拉取同步（新增 \(added) / 更新 \(updated)）"
             showToast("WebDAV 配置同步完成")
-            if added > 0 || updated > 0 {
+            if added > 0 || updated > 0 || apiKeysChanged {
                 Task { await refreshAll() }
             }
         } catch {
@@ -420,7 +496,7 @@ final class SubscriptionStore: ObservableObject {
     }
 
     @discardableResult
-    private func mergePayload(_ payload: SyncConfigPayload, replaceOrder: Bool) -> (added: Int, updated: Int) {
+    private func mergePayload(_ payload: SyncConfigPayload, replaceOrder: Bool) -> (added: Int, updated: Int, apiKeysChanged: Bool) {
         var added = 0
         var updated = 0
         var byURL = Dictionary(uniqueKeysWithValues: items.map { ($0.url, $0) })
@@ -487,8 +563,25 @@ final class SubscriptionStore: ObservableObject {
         } else {
             reconcilePrimaryID()
         }
+
+        // 同步 API key（远端为空时不覆盖本地已有 key）
+        var apiKeysChanged = false
+        let remoteWokey = payload.wokeyApiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let remoteDeepseek = payload.deepseekApiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !remoteWokey.isEmpty || !remoteDeepseek.isEmpty {
+            var next = apiState
+            apiKeysChanged = next.updateApiKeys(
+                wokeyKey: remoteWokey.isEmpty ? apiState.wokeyApiKey : remoteWokey,
+                deepseekKey: remoteDeepseek.isEmpty ? apiState.deepseekApiKey : remoteDeepseek
+            )
+            if apiKeysChanged {
+                apiState = next
+                updated += 1
+            }
+        }
+
         save()
-        return (added, updated)
+        return (added, updated, apiKeysChanged)
     }
 
     private func reconcilePrimaryID() {

@@ -24,6 +24,11 @@ final class ContentUIState: ObservableObject {
     @Published var formWebsiteURL: String = ""
     @Published var formResetDayText: String = ""
 
+    // API 用量模块
+    @Published var formWokeyKey: String = ""
+    @Published var formDeepseekKey: String = ""
+    @Published var expandedApiProvider: ApiProvider? = nil
+
     // 检查更新状态
     @Published var checkingUpdate: Bool = false
     @Published var updateStatus: String? = nil
@@ -200,7 +205,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("刷新全部订阅")
-                .disabled(store.isRefreshingAll || store.items.isEmpty)
+                .disabled(store.isRefreshingAll || (store.items.isEmpty && !store.apiState.hasAnyKey))
 
                 Button {
                     ui.openAdd()
@@ -232,37 +237,29 @@ struct ContentView: View {
         .padding(.vertical, 10)
     }
 
-    // MARK: - 订阅列表
-    @ViewBuilder
+    // MARK: - 订阅列表 + API 用量区块
     private var subscriptionListView: some View {
-        if store.items.isEmpty {
-            VStack(spacing: 10) {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 28))
-                    .foregroundStyle(accentColor.opacity(0.8))
-                Text("还没有添加机场订阅")
-                    .font(.system(size: 13, weight: .medium))
-                Text("支持标准 Clash / Sing-box / V2Ray 订阅链接，自动解析剩余流量与到期时间。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
-
-                Button {
-                    ui.openAdd()
-                } label: {
-                    Label("添加第一个订阅", systemImage: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(accentColor)
-                .padding(.top, 4)
-            }
-            .padding(.vertical, 34)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 10) {
+        ScrollView {
+            LazyVStack(spacing: 10) {
+                if store.items.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 24))
+                            .foregroundStyle(accentColor.opacity(0.8))
+                        Text("还没有添加机场订阅")
+                            .font(.system(size: 13, weight: .medium))
+                        Button {
+                            ui.openAdd()
+                        } label: {
+                            Label("添加第一个订阅", systemImage: "plus")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accentColor)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+                } else {
                     ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                         SubscriptionCardView(
                             item: item,
@@ -302,10 +299,39 @@ struct ContentView: View {
                         )
                     }
                 }
-                .padding(12)
+
+                // API 用量区块
+                HStack {
+                    Text("API 用量")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.top, 4)
+
+                ForEach(ApiProvider.allCases) { provider in
+                    ApiCardView(
+                        provider: provider,
+                        snapshot: store.apiState.snapshot(for: provider),
+                        hasKey: !store.apiState.apiKey(for: provider).isEmpty,
+                        isRefreshing: store.isRefreshingApi,
+                        accentColor: accentColor,
+                        isExpanded: ui.expandedApiProvider == provider,
+                        onToggleExpand: {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                ui.expandedApiProvider = (ui.expandedApiProvider == provider) ? nil : provider
+                            }
+                        },
+                        onOpenSettings: {
+                            withAnimation(.snappy(duration: 0.2)) { ui.activePanel = .settings }
+                        },
+                        onRefresh: { Task { await store.refreshApiUsage() } }
+                    )
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(12)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -752,6 +778,33 @@ struct SettingsView: View {
 
             Divider()
 
+            // API 用量模块 key
+            VStack(alignment: .leading, spacing: 8) {
+                Text("API 用量（Wokey / DeepSeek）")
+                    .font(.system(size: 12, weight: .medium))
+                SecureField("Wokey API Key", text: $ui.formWokeyKey)
+                    .textFieldStyle(.roundedBorder)
+                SecureField("DeepSeek API Key", text: $ui.formDeepseekKey)
+                    .textFieldStyle(.roundedBorder)
+                HStack(spacing: 8) {
+                    Button("保存 API Key") {
+                        store.updateApiKeys(wokeyKey: ui.formWokeyKey, deepseekKey: ui.formDeepseekKey)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accentColor)
+                    .controlSize(.small)
+                    Text("Key 随 WebDAV / 剪贴板同步到其他设备")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .onAppear {
+                ui.formWokeyKey = store.apiState.wokeyApiKey
+                ui.formDeepseekKey = store.apiState.deepseekApiKey
+            }
+
+            Divider()
+
             // WebDAV 云端/NAS 同步
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("WebDAV 订阅配置同步", isOn: $store.webDAVConfig.enabled)
@@ -825,7 +878,7 @@ struct SettingsView: View {
                             .font(.system(size: 11.5))
                     }
                     .buttonStyle(.bordered)
-                    .disabled(store.items.isEmpty)
+                    .disabled(store.items.isEmpty && !store.apiState.hasAnyKey)
 
                     Button {
                         store.importFromClipboard()
