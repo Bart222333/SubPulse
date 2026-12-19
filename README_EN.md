@@ -17,7 +17,11 @@ SubPulse parses the standard `Subscription-Userinfo` HTTP response header to dis
 - **Primary Subscription Focus**
   - Manage multiple subscriptions and star any item to set it as your primary subscription, automatically synced to the header summary, menu bar, and home screen widgets.
 - **Cross-Platform Clipboard Sync**
-  - Unified JSON format across macOS, Android, and iOS. One-tap export/import via clipboard (syncs name, subscription URL, and `User-Agent` only).
+  - Unified JSON format across macOS, Android, and iOS. One-tap export/import via clipboard (syncs name, subscription URL, `User-Agent`, and API keys).
+- **API Usage Module (v1.6)**
+  - Enter your **Wokey** and **DeepSeek (official)** API keys in Settings to get API cards on the home screen: Wokey shows balance (USD), total spent, request count, input/output tokens, and today's spend; DeepSeek shows balance (CNY) and account availability.
+  - Daily spend is derived from local balance snapshots (30-day history, tap a card for the 7-day bar chart; top-up days underestimate spend). Cards warn "low balance" below 5 in each currency.
+  - API keys sync across devices via WebDAV and clipboard export/import (same sensitivity level as subscription URLs); older config formats remain compatible.
 - **In-App Update Checker**
   - Checks the latest version via GitHub Releases redirect (avoids GitHub API rate limits). Android supports in-app APK download with progress and direct install; iOS supports one-tap **TrollStore** installation.
 
