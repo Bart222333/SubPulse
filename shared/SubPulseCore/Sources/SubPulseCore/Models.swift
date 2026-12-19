@@ -360,17 +360,24 @@ public struct SyncConfigPayload: Codable, Equatable, Sendable {
     public var updatedAt: Int64?
     public var primaryUrl: String?
     public var subscriptions: [SyncSubscriptionEntry]
+    /// v1.6 新增：API 用量模块的 key（可选字段，旧版本数据缺省为 nil，向后兼容）
+    public var wokeyApiKey: String?
+    public var deepseekApiKey: String?
 
     public init(
         version: Int = 2,
         updatedAt: Int64? = Int64(Date().timeIntervalSince1970),
         primaryUrl: String? = nil,
-        subscriptions: [SyncSubscriptionEntry]
+        subscriptions: [SyncSubscriptionEntry],
+        wokeyApiKey: String? = nil,
+        deepseekApiKey: String? = nil
     ) {
         self.version = version
         self.updatedAt = updatedAt
         self.primaryUrl = primaryUrl
         self.subscriptions = subscriptions
+        self.wokeyApiKey = wokeyApiKey
+        self.deepseekApiKey = deepseekApiKey
     }
 }
 

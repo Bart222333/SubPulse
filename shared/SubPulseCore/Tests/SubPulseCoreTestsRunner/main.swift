@@ -160,6 +160,112 @@ do {
     expect(wrongPassFailed, "错误密码应抛出 decryptionFailed")
 }
 
+// MARK: - 7. API 用量模块（Wokey / DeepSeek）解析与每日花费推算测试
+
+do {
+    // Wokey 余额
+    let wokeyBalance = try ApiUsageFetcher.parseWokeyBalance(
+        Data(#"{"userId":"10734","availableUsd":4.086373,"reservedUsd":0}"#.utf8)
+    )
+    expect(abs(wokeyBalance.availableUsd - 4.086373) < 0.000001, "Wokey availableUsd 解析")
+    expect(wokeyBalance.reservedUsd == 0, "Wokey reservedUsd 解析")
+
+    // Wokey 用量汇总
+    let wokeyUsage = try ApiUsageFetcher.parseWokeyUsage(
+        Data(#"{"requestCount":347,"succeededCount":343,"failedCount":4,"totalUsd":0.913627,"totalUsageUsd":0.913627,"inputTokens":46820065,"outputTokens":181999}"#.utf8)
+    )
+    expect(wokeyUsage.requestCount == 347, "Wokey requestCount 解析")
+    expect(abs((wokeyUsage.totalUsd ?? 0) - 0.913627) < 0.000001, "Wokey totalUsd 解析")
+    expect(wokeyUsage.inputTokens == 46_820_065, "Wokey inputTokens 解析")
+    expect(wokeyUsage.outputTokens == 181_999, "Wokey outputTokens 解析")
+
+    // Wokey 今日 / 本周 / 本月花费
+    let wokeyKey = try ApiUsageFetcher.parseWokeyKeyUsage(
+        Data(#"{"label":"sk-xxxx","usage":0.913627,"usage_daily":0.12,"usage_weekly":0.5,"usage_monthly":0.913627,"limit":null}"#.utf8)
+    )
+    expect(abs((wokeyKey.todayUsed ?? 0) - 0.12) < 0.000001, "Wokey usage_daily 解析")
+    expect(abs((wokeyKey.monthlyUsed ?? 0) - 0.913627) < 0.000001, "Wokey usage_monthly 解析")
+
+    // DeepSeek 余额（金额为字符串）
+    let deepseek = try ApiUsageFetcher.parseDeepSeekBalance(
+        Data(#"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"4.01","granted_balance":"0.00","topped_up_balance":"4.01"}]}"#.utf8)
+    )
+    expect(deepseek.isAvailable, "DeepSeek is_available 解析")
+    expect(deepseek.currency == "CNY", "DeepSeek currency 解析")
+    expect(abs(deepseek.totalBalance - 4.01) < 0.000001, "DeepSeek total_balance 字符串解析")
+
+    // DeepSeek 多币种优先取 CNY
+    let deepseekMulti = try ApiUsageFetcher.parseDeepSeekBalance(
+        Data(#"{"is_available":false,"balance_infos":[{"currency":"USD","total_balance":"1.00"},{"currency":"CNY","total_balance":"9.90"}]}"#.utf8)
+    )
+    expect(deepseekMulti.currency == "CNY" && abs(deepseekMulti.totalBalance - 9.90) < 0.000001, "DeepSeek 多币种优先 CNY")
+    expect(!deepseekMulti.isAvailable, "DeepSeek is_available=false 解析")
+
+    // 无效 JSON 应抛 parseError
+    var parseFailed = false
+    do {
+        _ = try ApiUsageFetcher.parseWokeyBalance(Data(#"{"foo":1}"#.utf8))
+    } catch ApiFetchError.parseError {
+        parseFailed = true
+    } catch {}
+    expect(parseFailed, "缺 availableUsd 应抛 parseError")
+
+    // 每日花费推算：首次建基线 -> 同日下降记花费 -> 充值上涨记 0 -> 跨天下降归入当天
+    var snap = ApiUsageSnapshot(currency: "CNY")
+    let d1 = makeDate(2026, 6, 10, 9)
+    let d1Later = makeDate(2026, 6, 10, 18)
+    let d1TopUp = makeDate(2026, 6, 10, 20)
+    let d2 = makeDate(2026, 6, 11, 10)
+
+    snap.applyBalance(10.0, now: d1)
+    expect(snap.todaySpend(now: d1) == 0, "首次记录今日花费应为 0（只建基线）")
+    expect(!snap.isLowBalance, "余额 10 不应警示")
+
+    snap.applyBalance(8.5, now: d1Later)
+    expect(abs((snap.todaySpend(now: d1Later) ?? 0) - 1.5) < 0.000001, "同日余额下降 1.5 应记今日花费 1.5")
+
+    snap.applyBalance(20.0, now: d1TopUp)
+    expect(abs((snap.todaySpend(now: d1TopUp) ?? 0) - 1.5) < 0.000001, "充值上涨不应增加今日花费")
+
+    snap.applyBalance(19.0, now: d2)
+    let points = snap.recentDailySpend(days: 7, now: d2)
+    expect(points.count == 7, "近 7 天花费点应为 7 个")
+    expect(abs(points[5].amount - 1.5) < 0.000001, "昨日花费应为 1.5")
+    expect(abs(points[6].amount - 1.0) < 0.000001, "跨天下降 1.0 应归入今日")
+
+    snap.applyBalance(4.01, now: d2)
+    expect(snap.isLowBalance, "余额 4.01 < 5 应警示低余额")
+
+    // 换 key 重置快照
+    snap.resetForKeyChange()
+    expect(snap.balance == nil && snap.dailySpendHistory.isEmpty && snap.currency == "CNY", "换 key 应清空快照并保留币种")
+
+    // ApiUsageState：key 变化才重置对应快照
+    var state = ApiUsageState()
+    state.wokey.applyBalance(4.09, now: d1)
+    let changed1 = state.updateApiKeys(wokeyKey: "key-a", deepseekKey: "")
+    expect(changed1 && state.wokey.balance == nil, "首次填 Wokey key 应重置其快照")
+    state.wokey.applyBalance(4.09, now: d1)
+    let changed2 = state.updateApiKeys(wokeyKey: "key-a", deepseekKey: "key-b")
+    expect(changed2 && state.wokey.balance != nil, "Wokey key 未变时不应重置其快照")
+    expect(state.hasAnyKey, "填了 key 后 hasAnyKey 应为 true")
+
+    // 旧版同步 JSON（无 API key 字段）向后兼容
+    let legacy = try JSONDecoder().decode(
+        SyncConfigPayload.self,
+        from: Data(#"{"version":2,"subscriptions":[{"name":"机场 A","url":"https://a.example.com/sub"}]}"#.utf8)
+    )
+    expect(legacy.wokeyApiKey == nil && legacy.deepseekApiKey == nil, "旧版同步 JSON 应兼容解析为无 API key")
+    expect(legacy.subscriptions.count == 1, "旧版同步 JSON 订阅应正常解析")
+
+    // 金额 / Token 格式化
+    expect(MoneyFormatter.format(4.086373, currency: "USD") == "$4.09", "USD 金额格式化")
+    expect(MoneyFormatter.format(4.01, currency: "CNY") == "¥4.01", "CNY 金额格式化")
+    expect(MoneyFormatter.format(nil, currency: "USD") == "--", "空金额格式化")
+    expect(MoneyFormatter.formatTokens(46_820_065) == "4682万", "Token 万级格式化")
+    expect(MoneyFormatter.formatTokens(181_999) == "18.2万", "Token 小数万格式化")
+}
+
 print("✅ SubPulseCore 测试完成：通过 \(passed) 项，失败 \(failed) 项")
 if failed > 0 {
     exit(1)
