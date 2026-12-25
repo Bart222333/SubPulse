@@ -64,6 +64,10 @@ struct ApiCardView: View {
                 }
             }
 
+            if provider == .deepseek {
+                deepSeekPricingRow
+            }
+
             if !hasKey {
                 HStack(spacing: 8) {
                     Text("未填写 API Key，填写后显示余额与用量")
@@ -82,7 +86,7 @@ struct ApiCardView: View {
                         .foregroundStyle(.secondary)
                     Text(MoneyFormatter.format(snapshot.balance, currency: snapshot.currency))
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(snapshot.isLowBalance ? AppTheme.warningAmber : .primary)
+                        .foregroundStyle(.primary)
                         .monospacedDigit()
                     Spacer()
                     if let updated = snapshot.lastUpdated {
@@ -119,17 +123,74 @@ struct ApiCardView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    snapshot.isLowBalance && hasKey
-                        ? AppTheme.warningAmber.opacity(0.45)
-                        : Color.primary.opacity(0.06),
-                    lineWidth: snapshot.isLowBalance && hasKey ? 1 : 0.5
-                )
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
         )
         .contentShape(Rectangle())
         .onTapGesture {
             if hasKey { onToggleExpand() }
         }
+    }
+
+    /// DeepSeek 峰谷徽标行：每分钟刷新，峰时显示距谷时倒计时，谷时标示半价中，
+    /// 并显示当前时段每百万 token 实际单价（Flash / Pro 输入·输出，及缓存命中价）。
+    private var deepSeekPricingRow: some View {
+        TimelineView(.periodic(from: Date(), by: 60)) { context in
+            let status = DeepSeekPricing.status(at: context.date)
+            let badgeColor = status.isPeak ? AppTheme.peakAmber : AppTheme.valleyGreen
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(status.isPeak ? "峰时" : "谷时半价中")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(badgeColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(badgeColor.opacity(0.14), in: Capsule())
+
+                    if status.isPeak, let seconds = status.secondsUntilValley,
+                       let valleyStart = status.nextValleyStart {
+                        Text("距谷时 \(DeepSeekPricing.formatCountdown(seconds: seconds))（\(DeepSeekPricing.formatBoundary(valleyStart, relativeTo: context.date)) 起半价）")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    } else if let peakStart = status.nextPeakStart {
+                        Text("半价至 \(DeepSeekPricing.formatBoundary(peakStart, relativeTo: context.date))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                }
+
+                Text(priceLine(status))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                Text(cachePriceLine(status))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    private func priceLine(_ status: DeepSeekPricingStatus) -> String {
+        let parts = status.prices.map {
+            "\($0.modelName) 输入 \(DeepSeekPricing.formatPrice($0.input)) · 输出 \(DeepSeekPricing.formatPrice($0.output))"
+        }
+        return parts.joined(separator: "｜") + " /百万 token"
+    }
+
+    private func cachePriceLine(_ status: DeepSeekPricingStatus) -> String {
+        let parts = status.prices.map {
+            "\($0.modelName) \(DeepSeekPricing.formatPrice($0.cacheHitInput))"
+        }
+        return "缓存命中输入 " + parts.joined(separator: " · ") + " /百万 token"
     }
 
     @ViewBuilder

@@ -266,6 +266,72 @@ do {
     expect(MoneyFormatter.formatTokens(181_999) == "18.2万", "Token 小数万格式化")
 }
 
+
+// MARK: - DeepSeek 峰谷时段与单价测试（上海时间）
+
+do {
+    var shanghai = Calendar(identifier: .gregorian)
+    shanghai.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    func shDate(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int = 0) -> Date {
+        var comps = DateComponents()
+        comps.year = y; comps.month = m; comps.day = d
+        comps.hour = h; comps.minute = min; comps.second = 0
+        comps.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        return shanghai.date(from: comps)!
+    }
+    func hourMinute(_ date: Date?) -> (Int, Int)? {
+        guard let date else { return nil }
+        return (shanghai.component(.hour, from: date), shanghai.component(.minute, from: date))
+    }
+
+    // 2026-12-24 周四 14:47 下午峰时 -> 谷时 18:00，倒计时 3 小时 13 分
+    let thuPeak = DeepSeekPricing.status(at: shDate(2026, 12, 24, 14, 47))
+    expect(thuPeak.isPeak, "周四 14:47 应为峰时")
+    expect(hourMinute(thuPeak.nextValleyStart)?.0 == 18, "下午峰时下一个谷时应为 18:00")
+    expect(abs((thuPeak.secondsUntilValley ?? 0) - 3 * 3600 - 13 * 60) < 1, "距谷时应为 3 小时 13 分")
+    expect(DeepSeekPricing.formatCountdown(seconds: thuPeak.secondsUntilValley ?? 0) == "3小时13分", "倒计时格式化")
+
+    // 上午峰时 -> 午间谷时 12:00；边界 09:00 峰、12:00 谷、14:00 峰、18:00 谷
+    expect(DeepSeekPricing.isPeak(at: shDate(2026, 12, 24, 9, 0)), "09:00 应为峰时")
+    expect(hourMinute(DeepSeekPricing.status(at: shDate(2026, 12, 24, 10, 30)).nextValleyStart)?.0 == 12,
+           "上午峰时下一个谷时应为 12:00")
+    expect(!DeepSeekPricing.isPeak(at: shDate(2026, 12, 24, 12, 0)), "12:00 应为谷时")
+    expect(!DeepSeekPricing.isPeak(at: shDate(2026, 12, 24, 8, 59)), "08:59 应为谷时")
+    expect(DeepSeekPricing.isPeak(at: shDate(2026, 12, 24, 14, 0)), "14:00 应为峰时")
+    expect(!DeepSeekPricing.isPeak(at: shDate(2026, 12, 24, 18, 0)), "18:00 应为谷时")
+
+    // 午间谷时半价至 14:00；清晨谷时半价至 09:00
+    let lunch = DeepSeekPricing.status(at: shDate(2026, 12, 24, 12, 30))
+    expect(!lunch.isPeak && hourMinute(lunch.nextPeakStart)?.0 == 14, "午间谷时半价至 14:00")
+    let early = DeepSeekPricing.status(at: shDate(2026, 12, 24, 3, 0))
+    expect(!early.isPeak && hourMinute(early.nextPeakStart)?.0 == 9, "清晨谷时半价至 09:00")
+
+    // 周五傍晚谷时 -> 跨周末半价至下周一 09:00；周六/周日全天谷时
+    let friEvening = DeepSeekPricing.status(at: shDate(2026, 12, 25, 18, 30))
+    expect(!friEvening.isPeak, "周五 18:30 应为谷时")
+    expect(friEvening.nextPeakStart == shDate(2026, 12, 28, 9, 0), "周五傍晚半价应跨周末至周一 09:00")
+    expect(DeepSeekPricing.formatBoundary(friEvening.nextPeakStart!, relativeTo: shDate(2026, 12, 25, 18, 30)) == "周一 09:00",
+           "跨天边界格式化应带星期")
+    expect(!DeepSeekPricing.isPeak(at: shDate(2026, 12, 26, 10, 0)), "周六 10:00 应为谷时")
+    expect(!DeepSeekPricing.isPeak(at: shDate(2026, 12, 27, 15, 0)), "周日 15:00 应为谷时")
+    expect(DeepSeekPricing.status(at: shDate(2026, 12, 26, 10, 0)).nextPeakStart == shDate(2026, 12, 28, 9, 0),
+           "周六半价应至周一 09:00")
+
+    // 单价：峰时 Flash 输入 ¥2/输出 ¥8、Pro ¥9/¥27；谷时恰为一半
+    let peak = DeepSeekPricing.prices(isPeak: true)
+    let valley = DeepSeekPricing.prices(isPeak: false)
+    expect(peak[0].input == 2 && peak[0].output == 8 && peak[0].cacheHitInput == 0.04, "Flash 峰时单价")
+    expect(peak[1].input == 9 && peak[1].output == 27 && peak[1].cacheHitInput == 0.30, "Pro 峰时单价")
+    for (p, v) in zip(peak, valley) {
+        expect(v.input * 2 == p.input && v.output * 2 == p.output && v.cacheHitInput * 2 == p.cacheHitInput,
+               "\(p.modelName) 谷时单价应为峰时一半")
+    }
+    expect(DeepSeekPricing.formatPrice(2) == "¥2", "单价格式化 ¥2")
+    expect(DeepSeekPricing.formatPrice(4.5) == "¥4.5", "单价格式化 ¥4.5")
+    expect(DeepSeekPricing.formatPrice(0.15) == "¥0.15", "单价格式化 ¥0.15")
+    expect(DeepSeekPricing.formatPrice(0.30) == "¥0.3", "单价格式化去尾零")
+}
+
 print("✅ SubPulseCore 测试完成：通过 \(passed) 项，失败 \(failed) 项")
 if failed > 0 {
     exit(1)

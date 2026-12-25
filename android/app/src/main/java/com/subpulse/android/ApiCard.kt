@@ -51,10 +51,11 @@ fun ApiCard(
     onRefresh: () -> Unit
 ) {
     var expanded by remember(provider) { mutableStateOf(false) }
+    val warningColor = resolvedWarningAmber()
     val statusColor = when {
         snapshot.isAvailable == false -> AppColors.CriticalRed
-        snapshot.isLowBalance -> AppColors.WarningAmber
-        snapshot.lastError != null -> AppColors.WarningAmber
+        snapshot.isLowBalance -> warningColor
+        snapshot.lastError != null -> warningColor
         else -> primaryColor
     }
 
@@ -64,11 +65,6 @@ fun ApiCard(
         shadowElevation = 1.5.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (hasKey && snapshot.isLowBalance) {
-                    Modifier.border(1.dp, AppColors.WarningAmber.copy(alpha = 0.55f), RoundedCornerShape(26.dp))
-                } else Modifier
-            )
             .clickable(enabled = hasKey) { expanded = !expanded }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -97,7 +93,7 @@ fun ApiCard(
                 StatusPill("API", primaryColor)
                 Spacer(Modifier.weight(1f))
                 if (hasKey && snapshot.isLowBalance) {
-                    StatusPill("余额偏低", AppColors.WarningAmber)
+                    StatusPill("余额偏低", warningColor)
                     Spacer(Modifier.width(6.dp))
                 }
                 if (hasKey) {
@@ -156,8 +152,7 @@ fun ApiCard(
                     NestedMetricTile(
                         label = "余额",
                         value = MoneyFormatter.format(snapshot.balance, snapshot.currency),
-                        valueColor = if (snapshot.isLowBalance) AppColors.WarningAmber
-                        else MaterialTheme.colorScheme.onSurface,
+                        valueColor = MaterialTheme.colorScheme.onSurface,
                         subText = when (provider) {
                             ApiProvider.WOKEY -> "已用 ${MoneyFormatter.format(snapshot.totalUsed, snapshot.currency)}"
                             ApiProvider.DEEPSEEK ->
@@ -168,7 +163,8 @@ fun ApiCard(
                     NestedMetricTile(
                         label = "今日花费",
                         value = MoneyFormatter.format(todaySpend, snapshot.currency),
-                        valueColor = statusColor,
+                        valueColor = if (snapshot.isAvailable == false) AppColors.CriticalRed
+                        else MaterialTheme.colorScheme.onSurface,
                         subText = when (provider) {
                             ApiProvider.WOKEY -> snapshot.requestCount?.let { "$it 次请求" } ?: "请求数 --"
                             ApiProvider.DEEPSEEK -> "按余额差值推算"
@@ -177,14 +173,7 @@ fun ApiCard(
                     )
                 }
 
-                if (provider == ApiProvider.WOKEY) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "输入 ${MoneyFormatter.formatTokens(snapshot.inputTokens)} · 输出 ${MoneyFormatter.formatTokens(snapshot.outputTokens)} token",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                val rel = ByteFormatter.relativeTime(snapshot.lastUpdatedMillis)
 
                 snapshot.lastError?.let { error ->
                     Spacer(Modifier.height(8.dp))
@@ -192,7 +181,7 @@ fun ApiCard(
                         Icon(
                             imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = AppColors.WarningAmber,
+                            tint = warningColor,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -211,14 +200,42 @@ fun ApiCard(
                     ApiSpendTrend(snapshot = snapshot, primaryColor = primaryColor)
                 }
 
-                val rel = ByteFormatter.relativeTime(snapshot.lastUpdatedMillis)
-                if (rel.isNotEmpty()) {
+                if (provider == ApiProvider.WOKEY) {
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = rel,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "输入 ${MoneyFormatter.formatTokens(snapshot.inputTokens)} · 输出 ${MoneyFormatter.formatTokens(snapshot.outputTokens)} token",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (rel.isNotEmpty()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = rel,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            )
+                        }
+                    }
+                } else if (rel.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Text(
+                            text = rel,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        )
+                    }
                 }
             }
         }

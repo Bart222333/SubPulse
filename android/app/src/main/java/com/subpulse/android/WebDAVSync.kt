@@ -126,8 +126,10 @@ object WebDAVClient {
 
     private fun Request.Builder.withAuth(config: WebDAVConfig): Request.Builder {
         header("User-Agent", "SubPulse-WebDAV/1.4")
-        if (config.username.isNotEmpty() || config.password.isNotEmpty()) {
-            header("Authorization", Credentials.basic(config.username, config.password))
+        val user = config.username.trim()
+        val pass = config.password.trim()
+        if (user.isNotEmpty() || pass.isNotEmpty()) {
+            header("Authorization", Credentials.basic(user, pass, Charsets.UTF_8))
         }
         return this
     }

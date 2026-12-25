@@ -78,7 +78,7 @@ struct ApiCardRow: View {
                         .foregroundColor(.secondary)
                     Text(MoneyFormatter.format(snapshot.balance, currency: snapshot.currency))
                         .font(.system(size: 20, weight: .semibold, design: .rounded))
-                        .foregroundColor(snapshot.isLowBalance ? AppTheme.warningAmber : .primary)
+                        .foregroundColor(.primary)
                         .monospacedDigit()
                     Spacer()
                     if let updated = snapshot.lastUpdated {

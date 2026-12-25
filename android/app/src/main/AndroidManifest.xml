@@ -35,7 +35,7 @@
         <receiver
             android:name=".SubPulseWidgetProvider"
             android:exported="true"
-            android:label="SubPulse 流量卡片">
+            android:label="Subpulse 流量卡片">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.subpulse.android.ACTION_WIDGET_REFRESH" />

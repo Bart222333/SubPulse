@@ -39,9 +39,13 @@ data class ApiUsageSnapshot(
     val lastKnownBalance: Double? = null,
     val lastBalanceDateKey: String? = null
 ) {
-    /** 余额低于阈值（< 5，各自币种单位）时警示 */
+    /** 按币种区分低余额阈值：USD < $1.0，其他币种（如 CNY）< 5.0 */
     val isLowBalance: Boolean
-        get() = balance != null && balance < 5.0
+        get() {
+            val bal = balance ?: return false
+            val threshold = if (currency.equals("USD", ignoreCase = true)) 1.0 else 5.0
+            return bal < threshold
+        }
 
     fun todaySpend(nowMillis: Long = System.currentTimeMillis()): Double? =
         dailySpendHistory[DailyUsageHelper.todayKey(nowMillis)]

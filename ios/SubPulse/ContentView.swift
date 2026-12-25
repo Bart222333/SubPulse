@@ -593,10 +593,15 @@ struct SyncSheetView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                         SecureField("密码", text: $store.webDAVConfig.password)
-                        TextField("远端路径（SubPulse/sync.json）", text: $store.webDAVConfig.remotePath)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                        SecureField("加密密码（可选，留空明文）", text: $store.webDAVConfig.encryptionPassphrase)
+                        DisclosureGroup("高级选项（远端路径 / 加密）") {
+                            TextField("远端路径（SubPulse/sync.json）", text: $store.webDAVConfig.remotePath)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                            SecureField("加密密码（可选）", text: $store.webDAVConfig.encryptionPassphrase)
+                            Text("留空则明文同步；填写后使用 AES-256-GCM 加密，三端需填相同密码。")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
                         Toggle("修改配置时自动上传", isOn: $store.webDAVConfig.autoSync)
 
                         HStack {

@@ -273,7 +273,7 @@ struct SubPulseWidget: Widget {
         StaticConfiguration(kind: kind, provider: SubPulseTimelineProvider()) { entry in
             SubPulseWidgetView(entry: entry)
         }
-        .configurationDisplayName("SubPulse 流量卡片")
+        .configurationDisplayName("Subpulse 流量卡片")
         .description("显示主机场剩余流量与到期时间，支持一键刷新。")
         .supportedFamilies([.systemSmall, .systemMedium])
     }

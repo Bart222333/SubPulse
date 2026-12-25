@@ -95,10 +95,11 @@ public struct ApiUsageSnapshot: Codable, Equatable, Sendable {
         lastBalanceDateKey = try c.decodeIfPresent(String.self, forKey: .lastBalanceDateKey)
     }
 
-    /// 余额低于阈值（< 5，各自币种单位）时警示
+    /// 按币种区分低余额阈值：USD < $1.0，其他币种（如 CNY）< 5.0
     public var isLowBalance: Bool {
         guard let balance = balance else { return false }
-        return balance < 5
+        let threshold = currency.uppercased() == "USD" ? 1.0 : 5.0
+        return balance < threshold
     }
 
     /// 本地推算的今日花费（无记录时 nil）

@@ -54,17 +54,30 @@ enum class ThemePreset(
 
 object AppColors {
     val ForestGreen = Color(0xFF4E9A7E)
-    val WarningAmber = Color(0xFFD9932A)
+    // 浅色底沉稳琥珀 #9A5B00（对白对比度 > 5.2:1），暗色底柔和琥珀 #F0B04A
+    val WarningAmberLight = Color(0xFF9A5B00)
+    val WarningAmberDark = Color(0xFFF0B04A)
+    val WarningAmber = WarningAmberLight
     val CriticalRed = Color(0xFFD64F4F)
     val MutedGray = Color(0xFF8E8E93)
 
-    fun statusColor(level: TrafficStatusLevel, primary: Color = ForestGreen): Color = when (level) {
+    fun warningAmber(darkTheme: Boolean): Color =
+        if (darkTheme) WarningAmberDark else WarningAmberLight
+
+    fun statusColor(
+        level: TrafficStatusLevel,
+        primary: Color = ForestGreen,
+        darkTheme: Boolean = false
+    ): Color = when (level) {
         TrafficStatusLevel.NORMAL -> primary
-        TrafficStatusLevel.WARNING -> WarningAmber
+        TrafficStatusLevel.WARNING -> warningAmber(darkTheme)
         TrafficStatusLevel.CRITICAL -> CriticalRed
         TrafficStatusLevel.UNKNOWN -> MutedGray
     }
 }
+
+@Composable
+fun resolvedWarningAmber(): Color = AppColors.warningAmber(isSystemInDarkTheme())
 
 @Composable
 fun SubPulseTheme(

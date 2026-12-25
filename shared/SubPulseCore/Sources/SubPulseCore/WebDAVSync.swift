@@ -270,8 +270,10 @@ public final class WebDAVClient: @unchecked Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("SubPulse-WebDAV/1.4", forHTTPHeaderField: "User-Agent")
-        if !config.username.isEmpty || !config.password.isEmpty {
-            let credential = "\(config.username):\(config.password)"
+        let user = config.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pass = config.password.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !user.isEmpty || !pass.isEmpty {
+            let credential = "\(user):\(pass)"
             if let data = credential.data(using: .utf8) {
                 request.setValue("Basic \(data.base64EncodedString())", forHTTPHeaderField: "Authorization")
             }
