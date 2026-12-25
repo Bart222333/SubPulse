@@ -164,7 +164,7 @@ fun ApiCard(
                         label = "今日花费",
                         value = MoneyFormatter.format(todaySpend, snapshot.currency),
                         valueColor = if (snapshot.isAvailable == false) AppColors.CriticalRed
-                        else MaterialTheme.colorScheme.onSurface,
+                        else primaryColor,
                         subText = when (provider) {
                             ApiProvider.WOKEY -> snapshot.requestCount?.let { "$it 次请求" } ?: "请求数 --"
                             ApiProvider.DEEPSEEK -> "按余额差值推算"
