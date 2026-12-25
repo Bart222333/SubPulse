@@ -288,7 +288,9 @@ do {
     let thuPeak = DeepSeekPricing.status(at: shDate(2026, 12, 24, 14, 47))
     expect(thuPeak.isPeak, "周四 14:47 应为峰时")
     expect(hourMinute(thuPeak.nextValleyStart)?.0 == 18, "下午峰时下一个谷时应为 18:00")
-    expect(abs((thuPeak.secondsUntilValley ?? 0) - 3 * 3600 - 13 * 60) < 1, "距谷时应为 3 小时 13 分")
+    let secUntilValley: TimeInterval = thuPeak.secondsUntilValley ?? 0
+    let expectedSec: TimeInterval = 3 * 3600 + 13 * 60
+    expect(abs(secUntilValley - expectedSec) < 1, "距谷时应为 3 小时 13 分")
     expect(DeepSeekPricing.formatCountdown(seconds: thuPeak.secondsUntilValley ?? 0) == "3小时13分", "倒计时格式化")
 
     // 上午峰时 -> 午间谷时 12:00；边界 09:00 峰、12:00 谷、14:00 峰、18:00 谷
