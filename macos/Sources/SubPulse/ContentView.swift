@@ -139,8 +139,8 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 380, height: 460)
-        .background(.ultraThinMaterial)
+        .frame(width: 420, height: 540)
+        .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             store.refreshIfNeeded(minIntervalSeconds: 30)
         }
@@ -691,32 +691,32 @@ struct SettingsView: View {
     private var accentColor: Color { store.themePreset.color }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("偏好设置")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 14.5, weight: .semibold))
 
             // 5 套低饱和度主题色
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("主题配色")
-                    .font(.system(size: 12))
-                HStack(spacing: 10) {
+                    .font(.system(size: 13, weight: .medium))
+                HStack(spacing: 14) {
                     ForEach(ThemePreset.allCases) { preset in
                         Button {
                             store.themePreset = preset
                         } label: {
-                            VStack(spacing: 3) {
+                            VStack(spacing: 5) {
                                 ZStack {
                                     Circle()
                                         .fill(preset.color)
-                                        .frame(width: 22, height: 22)
+                                        .frame(width: 24, height: 24)
                                     if store.themePreset == preset {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .bold))
+                                            .font(.system(size: 10.5, weight: .bold))
                                             .foregroundStyle(.white)
                                     }
                                 }
                                 Text(preset.label)
-                                    .font(.system(size: 9.5))
+                                    .font(.system(size: 11, weight: store.themePreset == preset ? .medium : .regular))
                                     .foregroundStyle(store.themePreset == preset ? .primary : .secondary)
                             }
                         }
@@ -725,76 +725,114 @@ struct SettingsView: View {
                 }
             }
 
-            HStack {
-                Text("自动刷新频率")
-                    .font(.system(size: 12))
-                Spacer()
-                Picker("", selection: $store.refreshInterval) {
-                    ForEach(RefreshInterval.allCases) { interval in
-                        Text(interval.label).tag(interval)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 130)
-            }
+            Divider()
 
-            HStack {
-                Text("菜单栏显示")
-                    .font(.system(size: 12))
-                Spacer()
-                Picker("", selection: $store.menuBarDisplayMode) {
-                    ForEach(MenuBarDisplayMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 140)
-            }
-
-            if store.menuBarDisplayMode == .primaryRemaining, !store.items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("指定主机场")
-                        .font(.system(size: 12))
+                    Text("自动刷新频率")
+                        .font(.system(size: 13))
                     Spacer()
-                    Picker("", selection: Binding(
-                        get: { store.primarySubscriptionID ?? store.items.first?.id ?? UUID() },
-                        set: { store.primarySubscriptionID = $0 }
-                    )) {
-                        ForEach(store.items) { item in
-                            Text(item.name).tag(item.id)
+                    Picker("", selection: $store.refreshInterval) {
+                        ForEach(RefreshInterval.allCases) { interval in
+                            Text(interval.label).tag(interval)
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 140)
+                    .pickerStyle(.menu)
+                    .controlSize(.regular)
+                    .frame(width: 152)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8)
+                    )
                 }
-            }
 
-            Toggle("开机自动启动", isOn: Binding(
-                get: { store.launchAtLogin },
-                set: { store.setLaunchAtLogin($0) }
-            ))
-            .font(.system(size: 12))
-            .tint(accentColor)
+                HStack {
+                    Text("菜单栏显示")
+                        .font(.system(size: 13))
+                    Spacer()
+                    Picker("", selection: $store.menuBarDisplayMode) {
+                        ForEach(MenuBarDisplayMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.regular)
+                    .frame(width: 152)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8)
+                    )
+                }
+
+                if store.menuBarDisplayMode == .primaryRemaining, !store.items.isEmpty {
+                    HStack {
+                        Text("指定主机场")
+                            .font(.system(size: 13))
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { store.primarySubscriptionID ?? store.items.first?.id ?? UUID() },
+                            set: { store.primarySubscriptionID = $0 }
+                        )) {
+                            ForEach(store.items) { item in
+                                Text(item.name).tag(item.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.regular)
+                        .frame(width: 152)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8)
+                        )
+                    }
+                }
+
+                Toggle("开机自动启动", isOn: Binding(
+                    get: { store.launchAtLogin },
+                    set: { store.setLaunchAtLogin($0) }
+                ))
+                .font(.system(size: 13))
+                .tint(accentColor)
+                .padding(.top, 2)
+            }
 
             Divider()
 
             // API 用量模块 key
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text("API 用量（Wokey / DeepSeek）")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
                 SecureField("Wokey API Key", text: $ui.formWokeyKey)
                     .textFieldStyle(.roundedBorder)
                 SecureField("DeepSeek API Key", text: $ui.formDeepseekKey)
                     .textFieldStyle(.roundedBorder)
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Button("保存 API Key") {
                         store.updateApiKeys(wokeyKey: ui.formWokeyKey, deepseekKey: ui.formDeepseekKey)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(accentColor)
-                    .controlSize(.small)
+                    .controlSize(.regular)
                     Text("Key 随 WebDAV / 剪贴板同步到其他设备")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -806,27 +844,36 @@ struct SettingsView: View {
             Divider()
 
             // WebDAV 云端/NAS 同步
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Toggle("WebDAV 订阅配置同步", isOn: $store.webDAVConfig.enabled)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
                     .tint(accentColor)
 
                 if store.webDAVConfig.enabled {
                     TextField("WebDAV 地址（如 https://nas:5006/dav）", text: $store.webDAVConfig.serverURL)
                         .textFieldStyle(.roundedBorder)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         TextField("用户名", text: $store.webDAVConfig.username)
                             .textFieldStyle(.roundedBorder)
                         SecureField("密码", text: $store.webDAVConfig.password)
                             .textFieldStyle(.roundedBorder)
                     }
-                    TextField("远端路径（默认 SubPulse/sync.json）", text: $store.webDAVConfig.remotePath)
-                        .textFieldStyle(.roundedBorder)
-                    SecureField("加密密码（可选，留空明文）", text: $store.webDAVConfig.encryptionPassphrase)
-                        .textFieldStyle(.roundedBorder)
+                    DisclosureGroup("高级选项（远端路径 / 加密）") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            TextField("远端路径（默认 SubPulse/sync.json）", text: $store.webDAVConfig.remotePath)
+                                .textFieldStyle(.roundedBorder)
+                            SecureField("加密密码（可选）", text: $store.webDAVConfig.encryptionPassphrase)
+                                .textFieldStyle(.roundedBorder)
+                            Text("留空则明文同步；填写后使用 AES-256-GCM 加密，三端需填相同密码。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 6)
+                    }
+                    .font(.system(size: 12.5))
 
                     Toggle("修改配置时自动上传", isOn: $store.webDAVConfig.autoSync)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 12.5))
                         .tint(accentColor)
 
                     HStack(spacing: 6) {
