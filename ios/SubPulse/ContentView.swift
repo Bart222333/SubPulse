@@ -16,13 +16,16 @@ struct ContentView: View {
     var body: some View {
         NavigationView {
             ZStack(alignment: .bottom) {
+                CardPalette.pageBackground
+                    .ignoresSafeArea()
+
                 Group {
                     if store.items.isEmpty && !store.apiState.hasAnyKey {
                         emptyStateView
                     } else {
-                        List {
-                            if let primary = store.primaryItem {
-                                Section {
+                        ScrollView {
+                            LazyVStack(spacing: 12) {
+                                if let primary = store.primaryItem {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text("主机场 · \(primary.name)")
@@ -41,28 +44,40 @@ struct ContentView: View {
                                         }
                                         Spacer()
                                         Text("\(store.items.count) 个订阅")
-                                            .font(.caption)
+                                            .font(.caption.weight(.medium))
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
                                             .background(accentColor.opacity(0.12))
                                             .foregroundColor(accentColor)
                                             .clipShape(Capsule())
                                     }
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 16)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                            .fill(CardPalette.cardSurface)
+                                            .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 2)
+                                    )
                                 }
-                            }
 
-                            Section {
-                                ForEach(store.items) { item in
+                                ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
                                     SubscriptionCardRow(
                                         item: item,
                                         accentColor: accentColor,
                                         isPrimary: store.primaryItem?.id == item.id,
                                         isRefreshing: store.refreshingIDs.contains(item.id),
                                         isExpanded: expandedID == item.id,
+                                        canMoveUp: index > 0,
+                                        canMoveDown: index < store.items.count - 1,
                                         onSetPrimary: {
                                             store.setPrimary(id: item.id)
                                             store.showToast("已将「\(item.name)」设为主机场")
+                                        },
+                                        onMoveUp: {
+                                            store.moveItems(from: IndexSet(integer: index), to: max(0, index - 1))
+                                        },
+                                        onMoveDown: {
+                                            store.moveItems(from: IndexSet(integer: index), to: min(store.items.count, index + 2))
                                         },
                                         onRefresh: { Task { await store.refreshItem(id: item.id) } },
                                         onCopyURL: { store.copySubscriptionURL(id: item.id) },
@@ -70,42 +85,26 @@ struct ContentView: View {
                                             if let web = item.websiteURL, let url = URL(string: web) {
                                                 openURL(url)
                                             }
-                                        }
+                                        },
+                                        onEdit: { editingItem = item },
+                                        onDelete: { pendingDeleteItem = item }
                                     )
-                                    .contentShape(Rectangle())
                                     .onTapGesture {
                                         withAnimation(.easeInOut(duration: 0.2)) {
                                             expandedID = (expandedID == item.id) ? nil : item.id
                                         }
                                     }
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
-                                            pendingDeleteItem = item
-                                        } label: {
-                                            Label("删除", systemImage: "trash")
-                                        }
-                                        Button {
-                                            editingItem = item
-                                        } label: {
-                                            Label("编辑", systemImage: "pencil")
-                                        }
-                                        .tint(accentColor)
-                                    }
-                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                        Button {
-                                            store.copySubscriptionURL(id: item.id)
-                                        } label: {
-                                            Label("复制", systemImage: "link")
-                                        }
-                                        .tint(accentColor)
-                                    }
                                 }
-                                .onMove { source, destination in
-                                    store.moveItems(from: source, to: destination)
-                                }
-                            }
 
-                            Section(header: Text("API 用量")) {
+                                HStack {
+                                    Text("API 用量")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.top, 6)
+
                                 ForEach(ApiProvider.allCases) { provider in
                                     ApiCardRow(
                                         provider: provider,
@@ -117,7 +116,6 @@ struct ContentView: View {
                                         onOpenSettings: { showingSyncSheet = true },
                                         onRefresh: { Task { await store.refreshApiUsage() } }
                                     )
-                                    .contentShape(Rectangle())
                                     .onTapGesture {
                                         withAnimation(.easeInOut(duration: 0.2)) {
                                             expandedApiProvider = (expandedApiProvider == provider) ? nil : provider
@@ -125,8 +123,10 @@ struct ContentView: View {
                                     }
                                 }
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 28)
                         }
-                        .listStyle(.insetGrouped)
                         .refreshable {
                             await store.refreshAll()
                         }
@@ -145,7 +145,7 @@ struct ContentView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .navigationTitle("SubPulse")
+            .navigationTitle("Subpulse")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
@@ -155,9 +155,6 @@ struct ContentView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    if store.items.count > 1 {
-                        EditButton()
-                    }
                     if !store.items.isEmpty || store.apiState.hasAnyKey {
                         Button {
                             Task { await store.refreshAll() }
@@ -259,10 +256,16 @@ struct SubscriptionCardRow: View {
     let isPrimary: Bool
     let isRefreshing: Bool
     let isExpanded: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
     let onSetPrimary: () -> Void
+    let onMoveUp: () -> Void
+    let onMoveDown: () -> Void
     let onRefresh: () -> Void
     let onCopyURL: () -> Void
     let onOpenWebsite: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
 
     private var statusColor: Color {
         AppTheme.color(for: item.statusLevel, primary: accentColor)
@@ -270,128 +273,158 @@ struct SubscriptionCardRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            // 顶部：星标 + 机场名 + 百分比胶囊 + ⋮ 折叠菜单
+            HStack(spacing: 8) {
                 Button(action: onSetPrimary) {
                     Image(systemName: isPrimary ? "star.fill" : "star")
-                        .font(.system(size: 14))
-                        .foregroundColor(isPrimary ? accentColor : .secondary.opacity(0.5))
+                        .font(.system(size: 16))
+                        .foregroundColor(isPrimary ? accentColor : .secondary.opacity(0.45))
                 }
                 .buttonStyle(.plain)
+
                 Text(item.name)
-                    .font(.headline)
+                    .font(.system(size: 15.5, weight: .semibold))
                     .lineLimit(1)
+
                 Spacer()
-                if let web = item.websiteURL, !web.isEmpty {
-                    Button(action: onOpenWebsite) {
-                        Image(systemName: "safari")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button(action: onCopyURL) {
-                    Image(systemName: "link")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
+
                 if isRefreshing {
                     ProgressView()
-                        .scaleEffect(0.8)
-                } else {
-                    Button(action: onRefresh) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
+                        .scaleEffect(0.75)
+                        .frame(width: 22, height: 22)
+                } else if item.isUnlimitedTraffic {
+                    CardStatusPill(text: "不限流", color: statusColor)
+                } else if let ratio = item.usageRatio {
+                    CardStatusPill(text: "\(Int((ratio * 100).rounded()))%", color: statusColor)
+                }
+
+                Menu {
+                    Button(action: onSetPrimary) {
+                        Label(isPrimary ? "已是主机场" : "设为主机场", systemImage: isPrimary ? "star.fill" : "star")
                     }
-                    .buttonStyle(.plain)
+                    if canMoveUp {
+                        Button(action: onMoveUp) {
+                            Label("上移", systemImage: "arrow.up")
+                        }
+                    }
+                    if canMoveDown {
+                        Button(action: onMoveDown) {
+                            Label("下移", systemImage: "arrow.down")
+                        }
+                    }
+                    Button(action: onCopyURL) {
+                        Label("复制订阅链接", systemImage: "link")
+                    }
+                    if let web = item.websiteURL, !web.isEmpty {
+                        Button(action: onOpenWebsite) {
+                            Label("打开官网", systemImage: "safari")
+                        }
+                    }
+                    Button(action: onRefresh) {
+                        Label("刷新流量", systemImage: "arrow.clockwise")
+                    }
+                    Button(action: onEdit) {
+                        Label("编辑订阅", systemImage: "pencil")
+                    }
+                    Divider()
+                    Button(role: .destructive, action: onDelete) {
+                        Label("删除", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .rotationEffect(.degrees(90))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                 }
             }
 
             if let error = item.lastError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(AppTheme.criticalRed)
-                    .lineLimit(2)
-            } else if item.isUnlimitedTraffic {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("不限流量")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(statusColor)
-                        Spacer()
-                        Text("已用 \(ByteFormatter.format(item.usedBytes))")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .monospacedDigit()
-                    }
-                    dailyLine
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundColor(AppTheme.warningAmber)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
                 }
-            } else if let ratio = item.usageRatio {
-                VStack(alignment: .leading, spacing: 6) {
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(CardPalette.tileSurface)
+                )
+            } else {
+                // 嵌套圆角双小块（左：剩余流量 / 右：今日消耗）
+                HStack(spacing: 10) {
+                    MetricTile(
+                        label: item.isUnlimitedTraffic ? "已用流量" : "剩余流量",
+                        value: item.isUnlimitedTraffic
+                            ? ByteFormatter.format(item.usedBytes)
+                            : ByteFormatter.format(item.remainingBytes),
+                        valueColor: .primary,
+                        subText: item.isUnlimitedTraffic
+                            ? "不限流量"
+                            : "总 \(ByteFormatter.format(item.totalBytes))"
+                    )
+                    MetricTile(
+                        label: "今日消耗",
+                        value: ByteFormatter.format(item.todayUsedBytes),
+                        valueColor: statusColor,
+                        subText: "昨日 \(ByteFormatter.format(item.yesterdayUsedBytesAccurate))"
+                    )
+                }
+
+                if !item.isUnlimitedTraffic, let ratio = item.usageRatio {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(Color.secondary.opacity(0.18))
+                                .fill(CardPalette.tileSurface)
                             Capsule()
                                 .fill(statusColor)
-                                .frame(width: max(4, geo.size.width * ratio))
+                                .frame(width: max(6, geo.size.width * CGFloat(ratio)))
+                                .animation(.spring(response: 0.4, dampingFraction: 0.85), value: ratio)
                         }
                     }
                     .frame(height: 6)
-
-                    HStack {
-                        Text("剩余 \(ByteFormatter.format(item.remainingBytes))")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(statusColor)
-                            .monospacedDigit()
-                        Spacer()
-                        Text("\(ByteFormatter.format(item.usedBytes)) / \(ByteFormatter.format(item.totalBytes))")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .monospacedDigit()
-                    }
-
-                    dailyLine
                 }
-            } else {
-                Text("正在等待获取流量数据…")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
             }
 
             if isExpanded {
                 miniTrendSection
             }
 
-            HStack {
-                Label(item.expireDateText, systemImage: "calendar")
-                    .font(.caption)
+            // 底栏：完整到期时间 + 重置倒计时 / 右侧更新时间
+            HStack(spacing: 8) {
+                Text(footerDateText)
+                    .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 if let updated = item.lastUpdated {
                     Text(DailyUsageHelper.relativeTimeString(for: updated))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary.opacity(0.75))
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(CardPalette.cardSurface)
+                .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 2)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
-    private var dailyLine: some View {
-        HStack {
-            Text("今日 \(ByteFormatter.format(item.todayUsedBytes))  ·  昨日 \(ByteFormatter.format(item.yesterdayUsedBytesAccurate))")
-                .font(.caption2)
-                .foregroundColor(.secondary)
-                .monospacedDigit()
-            Spacer()
-            if let resetDays = item.daysUntilReset() {
-                Text(resetDays == 0 ? "今日重置" : "距重置 \(resetDays) 天")
-                    .font(.caption2)
-                    .foregroundColor(accentColor)
-            }
+    private var footerDateText: String {
+        var text = item.expireDateText
+        if let resetDays = item.daysUntilReset() {
+            text += resetDays == 0 ? " · 今日重置" : " · 距重置 \(resetDays) 天"
         }
+        return text
     }
 
     private var miniTrendSection: some View {

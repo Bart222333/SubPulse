@@ -1,7 +1,78 @@
 import SwiftUI
 import SubPulseCore
 
-/// API 用量卡片行（Wokey / DeepSeek），视觉语言与机场卡片一致
+/// 三端统一的大圆角视觉 Token（对齐 Android Material 3 柔和卡片风格）
+enum CardPalette {
+    static let pageBackground = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 17.0 / 255.0, green: 20.0 / 255.0, blue: 19.0 / 255.0, alpha: 1)
+            : UIColor(red: 243.0 / 255.0, green: 245.0 / 255.0, blue: 244.0 / 255.0, alpha: 1)
+    })
+
+    static let cardSurface = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 27.0 / 255.0, green: 31.0 / 255.0, blue: 29.0 / 255.0, alpha: 1)
+            : UIColor.white
+    })
+
+    static let tileSurface = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 37.0 / 255.0, green: 42.0 / 255.0, blue: 39.0 / 255.0, alpha: 1)
+            : UIColor(red: 240.0 / 255.0, green: 243.0 / 255.0, blue: 241.0 / 255.0, alpha: 1)
+    })
+}
+
+/// 卡片内部嵌套的圆角数据小块（对齐 Android NestedMetricTile）
+struct MetricTile: View {
+    let label: String
+    let value: String
+    var valueColor: Color = .primary
+    let subText: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .foregroundColor(valueColor)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(subText)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(CardPalette.tileSurface)
+        )
+    }
+}
+
+/// 胶囊状态徽标（对齐 Android StatusPill）
+struct CardStatusPill: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.13), in: Capsule())
+    }
+}
+
+/// API 用量独立大圆角卡片（Wokey / DeepSeek），与 Android 视觉语言 100% 一致
 struct ApiCardRow: View {
     let provider: ApiProvider
     let snapshot: ApiUsageSnapshot
@@ -21,39 +92,30 @@ struct ApiCardRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 Circle()
                     .fill(hasKey ? statusColor : Color.secondary.opacity(0.4))
                     .frame(width: 8, height: 8)
                 Text(provider.displayName)
-                    .font(.headline)
+                    .font(.system(size: 15.5, weight: .semibold))
                     .lineLimit(1)
-                Text("API")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(accentColor)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(accentColor.opacity(0.12))
-                    .clipShape(Capsule())
+                CardStatusPill(text: "API", color: accentColor)
                 Spacer()
                 if hasKey && snapshot.isLowBalance {
-                    Text("余额偏低")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundColor(AppTheme.warningAmber)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(AppTheme.warningAmber.opacity(0.14))
-                        .clipShape(Capsule())
+                    CardStatusPill(text: "余额偏低", color: AppTheme.warningAmber)
                 }
                 if hasKey {
                     if isRefreshing {
                         ProgressView()
-                            .scaleEffect(0.8)
+                            .scaleEffect(0.75)
+                            .frame(width: 28, height: 28)
                     } else {
                         Button(action: onRefresh) {
                             Image(systemName: "arrow.clockwise")
-                                .font(.subheadline)
+                                .font(.system(size: 14, weight: .medium))
                                 .foregroundColor(.secondary)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -61,94 +123,88 @@ struct ApiCardRow: View {
             }
 
             if !hasKey {
-                HStack {
+                HStack(spacing: 8) {
                     Text("未填写 API Key，填写后显示余额与用量")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer()
                     Button("去设置填写", action: onOpenSettings)
                         .font(.caption.weight(.medium))
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                         .tint(accentColor)
                 }
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("余额")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text(MoneyFormatter.format(snapshot.balance, currency: snapshot.currency))
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
-                        .foregroundColor(.primary)
-                        .monospacedDigit()
-                    Spacer()
-                    if let updated = snapshot.lastUpdated {
-                        Text(DailyUsageHelper.relativeTimeString(for: updated))
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
+                let todaySpend = snapshot.todayUsed ?? snapshot.todaySpend()
+                HStack(spacing: 10) {
+                    MetricTile(
+                        label: "余额",
+                        value: MoneyFormatter.format(snapshot.balance, currency: snapshot.currency),
+                        valueColor: .primary,
+                        subText: provider == .wokey
+                            ? "已用 \(MoneyFormatter.format(snapshot.totalUsed, currency: snapshot.currency))"
+                            : (snapshot.isAvailable == false ? "账户不可用" : "账户可用")
+                    )
+                    MetricTile(
+                        label: "今日花费",
+                        value: MoneyFormatter.format(todaySpend, currency: snapshot.currency),
+                        valueColor: snapshot.isAvailable == false ? AppTheme.criticalRed : accentColor,
+                        subText: provider == .wokey
+                            ? (snapshot.requestCount.map { "\($0) 次请求" } ?? "请求数 --")
+                            : "按余额差值推算"
+                    )
                 }
 
                 if let error = snapshot.lastError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundColor(AppTheme.criticalRed)
-                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundColor(AppTheme.warningAmber)
+                        Text(error)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                    }
                 }
-
-                detailLines
 
                 if isExpanded {
                     spendTrendSection
                 }
+
+                footerLine
             }
         }
-        .padding(.vertical, 6)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(CardPalette.cardSurface)
+                .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 2)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     @ViewBuilder
-    private var detailLines: some View {
-        switch provider {
-        case .wokey:
-            HStack {
-                Text("已用 \(MoneyFormatter.format(snapshot.totalUsed, currency: snapshot.currency))")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-                Spacer()
-                if let count = snapshot.requestCount {
-                    Text("\(count) 次请求")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .monospacedDigit()
-                }
-            }
-            HStack {
+    private var footerLine: some View {
+        let rel = snapshot.lastUpdated.map { DailyUsageHelper.relativeTimeString(for: $0) } ?? ""
+        if provider == .wokey {
+            HStack(spacing: 8) {
                 Text("输入 \(MoneyFormatter.formatTokens(snapshot.inputTokens)) · 输出 \(MoneyFormatter.formatTokens(snapshot.outputTokens)) token")
-                    .font(.caption2)
+                    .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
                     .monospacedDigit()
-                Spacer()
-                Text("今日 \(MoneyFormatter.format(snapshot.todayUsed ?? snapshot.todaySpend(), currency: snapshot.currency))")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
-            }
-        case .deepseek:
-            HStack {
-                if snapshot.isAvailable == false {
-                    Text("账户不可用（余额不足或已停用）")
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(AppTheme.criticalRed)
-                } else {
-                    Text("账户可用")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !rel.isEmpty {
+                    Text(rel)
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary.opacity(0.75))
                 }
+            }
+        } else if !rel.isEmpty {
+            HStack {
                 Spacer()
-                Text("今日花费约 \(MoneyFormatter.format(snapshot.todaySpend(), currency: snapshot.currency))")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
+                Text(rel)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary.opacity(0.75))
             }
         }
     }
@@ -166,7 +222,7 @@ struct ApiCardRow: View {
                 Spacer()
                 Text("按余额差值推算")
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.secondary.opacity(0.8))
             }
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(points) { pt in
